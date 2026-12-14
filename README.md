@@ -20,20 +20,24 @@ Maintained for [github.com/xoxide101](https://github.com/xoxide101) as part of t
 
 ---
 
-## Embeddable Plugin SDK (`js/craftworks-plugin.js`)
+## Embeddable Plugin SDK, View/Edit Modes & Universal Highlighter Pins
 
-Drop CraftWorks into any other web app (SynCraft, FoodCraft, MoneyCraft, FileCraft, NetCraft, FlowCraft) with one script:
+- **Single-Section Mode (`single: true` / `?single=1`):** Displays only the requested module cleanly without other suite tabs.
+- **View Mode & Edit Mode (`viewMode: 'view' | 'edit'` / `?view=1`):** Every section supports a clean formatted **View Mode** (hides editing ribbon) and full **Edit Mode**, with an optional `locked: true` flag to keep embedded viewers strictly read-only.
+- **Universal `🖍 Highlighter & Pin Callout` System (`js/craftworks-highlighter.js`):** Works across **all 7 sections** in both View and Edit modes — drag a highlight area or select text to assign tracked **Session & Document Pin IDs (`P1`, `P2`, `P3`, …)** with callout notes, a Pins Drawer, JSON export, and live `cw:pin` `postMessage` callbacks to the host app.
 
 ```html
 <script src="../craftworks/js/craftworks-plugin.js"></script>
 <script>
   CraftWorksPlugin.openModal({
-    mode: 'word', // 'word' | 'sheet' | 'graph' | 'notepad' | 'slides' | 'image' | 'viewer'
-    title: 'Project Notes',
-    doc: { html: '<h1>Hello from Host App</h1>' },
-    onSave(updatedDoc) {
-      console.log('Saved document:', updatedDoc);
-    }
+    mode: 'word',      // 'word' | 'sheet' | 'graph' | 'notepad' | 'slides' | 'image' | 'viewer'
+    viewMode: 'view',  // 'view' | 'edit'
+    single: true,      // show only this section
+    sessionId: 'S-01', // tracked on every Highlight Pin ID
+    title: 'Project Brief',
+    doc: { html: '<h1>Formatted Document</h1><p>Ready to view or highlight.</p>' },
+    onPin(ev) { console.log('Pinned callout:', ev.pin.fullId, ev.pin); },
+    onSave(doc) { console.log('Saved document + pins:', doc); }
   });
 </script>
 ```

@@ -29,23 +29,35 @@
     const mode = opts.mode || 'word';
     const base = opts.url || resolveBaseUrl();
     const sep = base.includes('?') ? '&' : '?';
-    const src = `${base}${sep}embed=1&mode=${encodeURIComponent(mode)}${opts.readonly ? '&readonly=1' : ''}`;
+    const isView = opts.viewMode === 'view' || Boolean(opts.readonly);
+    const qs = [
+      'embed=1',
+      'mode=' + encodeURIComponent(mode),
+      opts.single !== false ? 'single=1' : '',
+      isView ? 'view=1' : '',
+      opts.locked ? 'locked=1' : '',
+      opts.sessionId ? 'session=' + encodeURIComponent(opts.sessionId) : '',
+    ].filter(Boolean).join('&');
+    const src = `${base}${sep}${qs}`;
 
     const iframe = document.createElement('iframe');
     iframe.src = src;
-    iframe.style.cssText = 'width:100%;height:100%;border:0;display:block;background:#eef1f5';
+    iframe.style.cssText = 'width:100%;height:100%;border:0;display:block;background:#f3f5f9';
     iframe.setAttribute('allow', 'clipboard-read; clipboard-write; fullscreen');
     container.appendChild(iframe);
 
     const onMessage = (e) => {
       if (e.source !== iframe.contentWindow || !e.data || typeof e.data !== 'object') return;
       if (e.data.type === 'cw:ready') {
-        if (opts.doc || opts.title) {
+        if (opts.doc || opts.title || opts.pins) {
           iframe.contentWindow.postMessage({
             type: 'cw:load',
             mode,
             title: opts.title,
-            doc: opts.doc || {},
+            viewMode: isView ? 'view' : 'edit',
+            single: opts.single !== false,
+            sessionId: opts.sessionId,
+            doc: Object.assign({}, opts.doc || {}, opts.pins ? { pins: opts.pins } : {}),
           }, '*');
         }
         if (typeof opts.onReady === 'function') opts.onReady(api);
@@ -53,6 +65,8 @@
         if (typeof opts.onSave === 'function') opts.onSave(e.data.doc);
       } else if (e.data.type === 'cw:change') {
         if (typeof opts.onChange === 'function') opts.onChange(e.data.doc);
+      } else if (e.data.type === 'cw:pin') {
+        if (typeof opts.onPin === 'function') opts.onPin(e.data);
       } else if (e.data.type === 'cw:done') {
         if (typeof opts.onSave === 'function' && e.data.doc) opts.onSave(e.data.doc);
         if (typeof opts.onClose === 'function') opts.onClose(e.data.doc);
@@ -64,6 +78,9 @@
       iframe,
       load(doc, newMode) {
         iframe.contentWindow && iframe.contentWindow.postMessage({ type: 'cw:load', mode: newMode || mode, doc }, '*');
+      },
+      setViewMode(vm) {
+        iframe.contentWindow && iframe.contentWindow.postMessage({ type: 'cw:setViewMode', viewMode: vm }, '*');
       },
       requestSave() {
         iframe.contentWindow && iframe.contentWindow.postMessage({ type: 'cw:get' }, '*');

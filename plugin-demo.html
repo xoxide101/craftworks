@@ -3,56 +3,69 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>CraftWorks Plugin Demo — Embed in Any App</title>
+<title>CraftWorks Plugin Demo — Single-Section View/Edit &amp; Highlighter Pins</title>
 <style>
-body{margin:0;padding:24px;background:#0f172a;color:#f1f5f9;font:14.5px/1.5 "Segoe UI",system-ui,sans-serif}
-main{max-width:980px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
-.card{background:#1e293b;border:1px solid #334155;border-radius:12px;padding:16px 18px}
+body{margin:0;padding:24px;background:#0f172a;color:#f1f5f9;font:14.5px/1.5 "Segoe UI Variable","Segoe UI",system-ui,sans-serif}
+main{max-width:1060px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
+.card{background:#1e293b;border:1px solid #334155;border-radius:14px;padding:18px 20px}
 .row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
-button{background:#2563eb;color:#fff;border:0;border-radius:8px;padding:8px 14px;font:600 13px inherit;cursor:pointer}
+button{background:#2563eb;color:#fff;border:0;border-radius:8px;padding:8px 13px;font:600 13px inherit;cursor:pointer}
 button:hover{background:#1d4ed8}
-pre{background:#020617;padding:12px;border-radius:8px;overflow:auto;font:12px/1.45 ui-monospace,Consolas,monospace;color:#93c5fd;margin:8px 0 0}
-.inline-host{height:520px;border-radius:10px;overflow:hidden;border:1px solid #334155;margin-top:10px}
+button.view{background:#059669}
+button.view:hover{background:#047857}
+pre{background:#020617;padding:12px;border-radius:8px;overflow:auto;max-height:200px;font:12px/1.45 ui-monospace,Consolas,monospace;color:#93c5fd;margin:10px 0 0}
+.inline-host{height:520px;border-radius:12px;overflow:hidden;border:1px solid #334155;margin-top:10px}
 </style>
 </head>
 <body>
 <main>
   <div class="card">
-    <h1 style="margin:0 0 6px">🧩 CraftWorks Drop-In Plugin Demo</h1>
-    <p style="margin:0;color:#cbd5e1">Any Craft app (SynCraft, FoodCraft, MoneyCraft, FileCraft, NetCraft) can include <code>../craftworks/js/craftworks-plugin.js</code> and open a live Word, Spreadsheet, Graphs, Notepad, or Slides editor in a modal or inline pane.</p>
+    <h1 style="margin:0 0 6px">🧩 CraftWorks Modular Plugin Demo</h1>
+    <p style="margin:0;color:#cbd5e1">Launch any single section in <strong>EDIT</strong> mode or clean <strong>VIEW-ONLY</strong> mode, and click <strong>🖍 Highlight</strong> to pin multiple callout sections (<code>P1</code>, <code>P2</code>, ...) tracked back to the host app with Session &amp; Document Pin IDs.</p>
     <div class="row">
-      <button type="button" onclick="openDemo('word')">📝 Open Word Modal</button>
-      <button type="button" onclick="openDemo('sheet')">📊 Open Spreadsheet Modal</button>
-      <button type="button" onclick="openDemo('graph')">📈 Open Graphs Modal</button>
-      <button type="button" onclick="openDemo('notepad')">🗒️ Open Notepad Modal</button>
-      <button type="button" onclick="openDemo('slides')">📽️ Open Slides Modal</button>
-      <button type="button" onclick="openDemo('image')">🖼️ Open Image Viewer Modal</button>
-      <button type="button" onclick="openDemo('viewer')">📚 Open PDF / EPUB Viewer Modal</button>
+      <button type="button" onclick="openDemo('word','edit')">✎ Word (Edit)</button>
+      <button type="button" class="view" onclick="openDemo('word','view')">👁 Word (View Only)</button>
+      <button type="button" onclick="openDemo('sheet','edit')">✎ Spreadsheet (Edit)</button>
+      <button type="button" class="view" onclick="openDemo('graph','view')">👁 3D Graphs (View Only)</button>
+      <button type="button" onclick="openDemo('notepad','edit')">✎ Notepad</button>
+      <button type="button" onclick="openDemo('slides','edit')">✎ Slides</button>
+      <button type="button" onclick="openDemo('image','edit')">🖼️ Image Viewer</button>
+      <button type="button" class="view" onclick="openDemo('viewer','view')">📚 PDF / EPUB Viewer</button>
     </div>
-    <pre id="out">Click any button above, edit the document, and click "✓ Done & Return" to see the returned JSON payload here.</pre>
+    <pre id="out">Host App Event Log — click any mode above, highlight a section (🖍 Highlight), or click "✓ Done & Return" to inspect live cw:pin & cw:save payloads.</pre>
   </div>
   <div class="card">
-    <h2 style="margin:0 0 4px;font-size:1.05rem">Inline Embedded Pane Example</h2>
+    <h2 style="margin:0 0 4px;font-size:1.05rem">Inline Embedded Single-Section Word Viewer (View Mode + Highlighter Ready)</h2>
     <div class="inline-host" id="inlineHost"></div>
   </div>
 </main>
 <script src="js/craftworks-plugin.js"></script>
 <script>
-function openDemo(mode) {
+const out = document.getElementById('out');
+function openDemo(mode, viewMode) {
   CraftWorksPlugin.openModal({
     mode,
-    title: 'Host App ' + mode.toUpperCase() + ' Doc',
+    viewMode,
+    single: true,
+    sessionId: 'DEMO-01',
+    title: 'Host ' + mode.toUpperCase() + ' (' + viewMode.toUpperCase() + ')',
+    onPin(ev) {
+      out.textContent = '📌 Pin Event (' + ev.action + ') · Session ' + ev.sessionId + ':\n' + JSON.stringify(ev.pin, null, 2) + '\n\nTotal Pins on Doc: ' + ev.pins.length;
+    },
     onSave(doc) {
-      document.getElementById('out').textContent = 'Returned from CraftWorks Plugin:\n' + JSON.stringify(doc, null, 2);
+      out.textContent = '💾 Saved from CraftWorks Plugin (' + (doc.pins ? doc.pins.length : 0) + ' pins):\n' + JSON.stringify(doc, null, 2);
     }
   });
 }
 CraftWorksPlugin.mount(document.getElementById('inlineHost'), {
   mode: 'word',
-  title: 'Embedded Inline Note',
-  doc: { html: '<h2>Embedded Directly Inside Host App</h2><p>This full CraftWorks Word editor is running inside a 520px container via <code>CraftWorksPlugin.mount()</code>.</p>' },
-  onChange(doc) {
-    document.getElementById('out').textContent = 'Live inline change (' + new Date().toLocaleTimeString() + '): ' + doc.title;
+  viewMode: 'view',
+  single: true,
+  sessionId: 'INLINE-01',
+  title: 'Formatted Contract Preview',
+  doc: { html: '<h1>Formatted Document Preview</h1><p>This embedded CraftWorks Word panel is running in <strong>single-section View Mode</strong> — no ribbon clutter, clean formatted typography, and you can still click <strong>🖍 Highlight</strong> to pin callouts (P1, P2, ...) or toggle <strong>✎ Edit Mode</strong>.</p>' },
+  onPin(ev) {
+    out.textContent = '📌 Inline Pin (' + ev.action + '): ' + ev.pin.fullId + (ev.pin.note ? ' — ' + ev.pin.note : '');
   }
 });
 </script>

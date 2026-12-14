@@ -193,6 +193,18 @@
       catch (err) { toast('Module error: ' + err.message); console.error(err); }
     }
     renderDocTabs();
+    if (window.CraftWorksHighlighter) window.CraftWorksHighlighter.refresh();
+  }
+
+  function applyViewEditState() {
+    document.body.classList.toggle('cw-view', Boolean(state.readonly));
+    document.body.classList.toggle('cw-single', Boolean(state.single));
+    const veBtn = document.getElementById('cwViewEditBtn');
+    if (veBtn) {
+      veBtn.textContent = state.readonly ? '👁 View Mode' : '✎ Edit Mode';
+      veBtn.title = state.locked ? 'Locked in View Only mode by host app' : 'Click to toggle View Mode / Edit Mode';
+      veBtn.style.display = state.locked ? 'none' : 'inline-flex';
+    }
   }
 
   function openFileMenu() {
@@ -299,9 +311,25 @@
   if (state.embed) {
     document.body.classList.add('cw-embed');
     document.getElementById('cwEmbedBadge').style.display = 'inline-block';
-    document.getElementById('cwPluginSaveBtn').style.display = 'inline-flex';
+    document.getElementById('cwPluginSaveBtn').style.display = state.readonly ? 'none' : 'inline-flex';
     document.getElementById('cwBackCraft').style.display = 'none';
   }
+  applyViewEditState();
+
+  const veBtn = document.getElementById('cwViewEditBtn');
+  if (veBtn) {
+    veBtn.onclick = () => {
+      if (state.locked) return;
+      state.readonly = !state.readonly;
+      applyViewEditState();
+      openModule(state.activeMod);
+      toast(state.readonly ? 'Switched to View Mode' : 'Switched to Edit Mode');
+    };
+  }
+  const hlBtn = document.getElementById('cwHighlightBtn');
+  if (hlBtn) hlBtn.onclick = () => window.CraftWorksHighlighter && window.CraftWorksHighlighter.toggle();
+  const pinsBtn = document.getElementById('cwPinsBtn');
+  if (pinsBtn) pinsBtn.onclick = () => window.CraftWorksHighlighter && window.CraftWorksHighlighter.toggleDrawer();
 
   document.getElementById('cwHomeBtn').onclick = () => openModule('hub');
   document.getElementById('cwFileTab').onclick = openFileMenu;
@@ -357,6 +385,15 @@
     if (!msg || typeof msg !== 'object') return;
     if (msg.type === 'cw:load') {
       const mod = msg.mode || (msg.doc && msg.doc.mod) || 'word';
+      if (msg.viewMode === 'view' || msg.viewMode === 'edit') {
+        state.readonly = msg.viewMode === 'view';
+        applyViewEditState();
+      }
+      if (typeof msg.single === 'boolean') {
+        state.single = msg.single;
+        applyViewEditState();
+      }
+      if (msg.sessionId) state.sessionId = String(msg.sessionId);
       const base = defaultDoc(mod, msg.title || (msg.doc && msg.doc.title));
       const merged = Object.assign(base, msg.doc || {}, { mod, id: (msg.doc && msg.doc.id) || base.id });
       const idx = state.docs.findIndex((d) => d.id === merged.id);
@@ -364,6 +401,10 @@
       else state.docs.unshift(merged);
       state.activeDocId = merged.id;
       openModule(mod);
+    } else if (msg.type === 'cw:setViewMode') {
+      state.readonly = msg.viewMode === 'view';
+      applyViewEditState();
+      openModule(state.activeMod);
     } else if (msg.type === 'cw:get') {
       if (window.parent && window.parent !== window) {
         window.parent.postMessage({ type: 'cw:save', doc: getActiveDoc() }, '*');
