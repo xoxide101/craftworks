@@ -355,7 +355,7 @@
       if (activeCtrl && activeCtrl.loadFile) activeCtrl.loadFile(file);
       return;
     }
-    if (window.CraftWorksImport && /\.(docx|doc|odt|xlsx|xls|wks|ods|csv|tsv|pptx|ppt|odp|rtf|wri|wps|html|htm|md|txt)$/i.test(low)) {
+    if (window.CraftWorksImport && !low.endsWith('.json')) {
       try {
         const imported = await window.CraftWorksImport.importFile(file);
         if (imported) {
