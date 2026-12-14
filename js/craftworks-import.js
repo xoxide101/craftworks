@@ -64,8 +64,12 @@
     let para = '';
 
     const flushPara = () => {
-      const trimmed = para.trim();
-      out += trimmed ? `<p>${trimmed}</p>` : '<p>&nbsp;</p>';
+      const cleaned = para
+        .replace(/<\/strong><strong>/g, '')
+        .replace(/<\/em><em>/g, '')
+        .replace(/<\/u><u>/g, '')
+        .trim();
+      out += cleaned ? `<p>${cleaned}</p>` : '<p>&nbsp;</p>';
       para = '';
     };
 
