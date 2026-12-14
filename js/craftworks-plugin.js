@@ -35,6 +35,9 @@
       'mode=' + encodeURIComponent(mode),
       opts.single !== false ? 'single=1' : '',
       opts.card ? 'card=1' : '',
+      opts.scale != null ? 'scale=' + encodeURIComponent(String(opts.scale)) : '',
+      typeof opts.slide === 'number' ? 'slide=' + encodeURIComponent(String(opts.slide)) : '',
+      typeof opts.scrollY === 'number' ? 'scrollY=' + encodeURIComponent(String(opts.scrollY)) : '',
       isView ? 'view=1' : '',
       opts.locked ? 'locked=1' : '',
       opts.sessionId ? 'session=' + encodeURIComponent(opts.sessionId) : '',
@@ -58,6 +61,9 @@
             viewMode: isView ? 'view' : 'edit',
             single: opts.single !== false,
             sessionId: opts.sessionId,
+            scale: opts.scale,
+            slide: opts.slide,
+            scrollY: opts.scrollY,
             doc: Object.assign({}, opts.doc || {}, opts.pins ? { pins: opts.pins } : {}),
           }, '*');
         }
@@ -68,6 +74,8 @@
         if (typeof opts.onChange === 'function') opts.onChange(e.data.doc);
       } else if (e.data.type === 'cw:pin') {
         if (typeof opts.onPin === 'function') opts.onPin(e.data);
+      } else if (e.data.type === 'cw:viewState') {
+        if (typeof opts.onViewState === 'function') opts.onViewState(e.data);
       } else if (e.data.type === 'cw:done') {
         if (typeof opts.onSave === 'function' && e.data.doc) opts.onSave(e.data.doc);
         if (typeof opts.onClose === 'function') opts.onClose(e.data.doc);
@@ -82,6 +90,9 @@
       },
       setViewMode(vm) {
         iframe.contentWindow && iframe.contentWindow.postMessage({ type: 'cw:setViewMode', viewMode: vm }, '*');
+      },
+      setViewState(vs) {
+        iframe.contentWindow && iframe.contentWindow.postMessage(Object.assign({ type: 'cw:setViewState' }, vs), '*');
       },
       requestSave() {
         iframe.contentWindow && iframe.contentWindow.postMessage({ type: 'cw:get' }, '*');

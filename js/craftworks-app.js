@@ -203,7 +203,27 @@
     }
     renderDocTabs();
     fitProportional();
+    if (doc && typeof doc.scrollY === 'number' && doc.scrollY > 0) {
+      const scroller = host.querySelector('.cw-word-wrap, .cw-grid-scroll, .cw-sl-main') || host;
+      setTimeout(() => { scroller.scrollTop = doc.scrollY; }, 30);
+    }
     if (window.CraftWorksHighlighter) window.CraftWorksHighlighter.refresh();
+  }
+
+  function emitViewState() {
+    if (!state.embed || !window.parent || window.parent === window) return;
+    const ws = document.getElementById('cwWorkspace');
+    const scroller = ws && (ws.querySelector('.cw-word-wrap, .cw-grid-scroll, .cw-sl-main') || ws);
+    const doc = getActiveDoc();
+    window.parent.postMessage({
+      type: 'cw:viewState',
+      docId: doc ? doc.id : null,
+      mod: state.activeMod,
+      scale: state.scaleOverride || state.zoom,
+      scrollY: scroller ? Math.round(scroller.scrollTop) : 0,
+      scrollX: scroller ? Math.round(scroller.scrollLeft) : 0,
+      activeSlide: doc && typeof doc.activeSlide === 'number' ? doc.activeSlide : 0,
+    }, '*');
   }
 
   function renderCodeView(doc, host) {
@@ -250,28 +270,27 @@
     if (!ws) return;
     const availW = Math.max(120, (ws.clientWidth || w) - 16);
     const availH = Math.max(80, (ws.clientHeight || h) - 16);
+    const fixedScale = typeof state.scaleOverride === 'number' && state.scaleOverride > 0 ? state.scaleOverride / 100 : null;
 
-    // 1. Word paper (816px logical width -> proportional scale to card width)
+    // 1. Word paper (816px logical width -> explicit chosen scale OR proportional card fit)
     const paper = ws.querySelector('.cw-paper');
     if (paper) {
-      const scale = isCard ? Math.min(1, availW / 816) : (state.zoom || 100) / 100;
+      const scale = fixedScale != null ? fixedScale : (isCard ? Math.min(1, availW / 816) : (state.zoom || 100) / 100);
       paper.style.transform = `scale(${scale.toFixed(4)})`;
       paper.style.marginBottom = scale < 1 ? `-${Math.round(paper.offsetHeight * (1 - scale))}px` : '0px';
     }
 
-    // 2. PowerPoint 16:9 slide (880x495 logical -> fit proportionally inside both width & height)
+    // 2. PowerPoint 16:9 slide (880x495 logical -> explicit scale OR proportional fit)
     const slide = ws.querySelector('.cw-slide-canvas');
     if (slide) {
-      const scale = isCard
-        ? Math.min(1, availW / 880, availH / 495)
-        : (state.zoom || 100) / 100;
+      const scale = fixedScale != null ? fixedScale : (isCard ? Math.min(1, availW / 880, availH / 495) : (state.zoom || 100) / 100);
       slide.style.transform = `scale(${scale.toFixed(4)})`;
     }
 
     // 3. Graphs SVG card (responsive viewBox scales cleanly at 100% in card mode)
     const grCard = ws.querySelector('.cw-gr-card');
     if (grCard) {
-      grCard.style.transform = isCard ? 'none' : `scale(${(state.zoom || 100) / 100})`;
+      grCard.style.transform = fixedScale != null ? `scale(${fixedScale.toFixed(4)})` : (isCard ? 'none' : `scale(${(state.zoom || 100) / 100})`);
     }
 
     // 4. Viewer (hide outline sidebar automatically when narrow or in card view)
@@ -513,13 +532,25 @@
         applyViewEditState();
       }
       if (msg.sessionId) state.sessionId = String(msg.sessionId);
+      if (msg.scale != null) state.scaleOverride = msg.scale === 'auto' ? 'auto' : Number(msg.scale);
       const base = defaultDoc(mod, msg.title || (msg.doc && msg.doc.title));
       const merged = Object.assign(base, msg.doc || {}, { mod, id: (msg.doc && msg.doc.id) || base.id });
+      if (typeof msg.slide === 'number') merged.activeSlide = msg.slide;
+      if (typeof msg.scrollY === 'number') merged.scrollY = msg.scrollY;
       const idx = state.docs.findIndex((d) => d.id === merged.id);
       if (idx >= 0) state.docs[idx] = merged;
       else state.docs.unshift(merged);
       state.activeDocId = merged.id;
       openModule(mod);
+    } else if (msg.type === 'cw:setViewState') {
+      if (msg.scale != null) { state.scaleOverride = msg.scale === 'auto' ? 'auto' : Number(msg.scale); fitProportional(); }
+      const doc = getActiveDoc();
+      if (doc && typeof msg.slide === 'number') { doc.activeSlide = msg.slide; openModule(state.activeMod); }
+      if (typeof msg.scrollY === 'number') {
+        const ws = document.getElementById('cwWorkspace');
+        const sc = ws && (ws.querySelector('.cw-word-wrap, .cw-grid-scroll, .cw-sl-main') || ws);
+        if (sc) sc.scrollTop = msg.scrollY;
+      }
     } else if (msg.type === 'cw:setViewMode') {
       state.readonly = msg.viewMode === 'view';
       applyViewEditState();
@@ -533,11 +564,24 @@
     }
   });
 
-  // Boot initial view + live proportional resize listener (for SynCraft cards)
+  CW.emitViewState = emitViewState;
   window.addEventListener('resize', fitProportional);
+  let scrollEmitTimer = null;
+  document.getElementById('cwWorkspace').addEventListener('scroll', () => {
+    if (scrollEmitTimer) clearTimeout(scrollEmitTimer);
+    scrollEmitTimer = setTimeout(emitViewState, 220);
+  }, true);
   if (typeof ResizeObserver !== 'undefined') {
     const wsEl = document.getElementById('cwWorkspace');
     if (wsEl) new ResizeObserver(fitProportional).observe(wsEl);
+  }
+  if (state.initSlide != null) {
+    const d = getActiveDoc();
+    if (d) d.activeSlide = state.initSlide;
+  }
+  if (state.initScrollY != null) {
+    const d = getActiveDoc();
+    if (d) d.scrollY = state.initScrollY;
   }
   openModule(state.activeMod);
   if (state.embed && window.parent && window.parent !== window) {

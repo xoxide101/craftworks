@@ -77,6 +77,17 @@
       notes.oninput = () => { cur.notes = notes.value; markDirty(); };
 
       main.append(canvas, notes);
+      // Compact floating slide stepper so users can stop on any exact slide inside a View-Mode / SynCraft card
+      if (state.readonly && doc.slides.length > 1) {
+        const nav = mk('div');
+        nav.style.cssText = 'position:absolute;bottom:8px;left:50%;transform:translateX(-50%);display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;background:rgba(15,23,42,.78);color:#fff;font:700 11.5px inherit;z-index:20;backdrop-filter:blur(4px)';
+        const pB = mk('button', 'cw-qbtn', '◀'); pB.style.color = '#fff'; pB.disabled = idx === 0;
+        pB.onclick = () => { doc.activeSlide = idx - 1; draw(); CW.emitViewState && CW.emitViewState(); };
+        const nB = mk('button', 'cw-qbtn', '▶'); nB.style.color = '#fff'; nB.disabled = idx >= doc.slides.length - 1;
+        nB.onclick = () => { doc.activeSlide = idx + 1; draw(); CW.emitViewState && CW.emitViewState(); };
+        nav.append(pB, mk('span', null, `Slide ${idx + 1} / ${doc.slides.length}`), nB);
+        main.append(nav);
+      }
       setStatus(`PowerPoint · Slide ${idx + 1} of ${doc.slides.length}`, th.name);
     }
 
