@@ -340,6 +340,82 @@
     return { slides: slides.length ? slides : [{ title: 'Empty PPTX', subtitle: '', body: '', notes: '' }], rawSource: rawParts.join('\n\n') };
   }
 
+  /* --- 5b. OpenDocument (.odt, .ods, .odp) via ZIP content.xml --- */
+  async function parseOdt(buf) {
+    const files = await unzip(buf);
+    if (!files.has('content.xml')) throw new Error('content.xml not found in .odt');
+    const xmlStr = await files.get('content.xml').text();
+    const xml = new DOMParser().parseFromString(xmlStr, 'application/xml');
+    let html = '';
+    for (const node of xml.getElementsByTagNameNS('*', 'p')) {
+      const t = (node.textContent || '').trim();
+      html += t ? `<p>${esc(t)}</p>` : '<p>&nbsp;</p>';
+    }
+    return { html: html || '<p>(Empty ODT)</p>', rawSource: xmlStr };
+  }
+
+  async function parseOds(buf) {
+    const files = await unzip(buf);
+    if (!files.has('content.xml')) throw new Error('content.xml not found in .ods');
+    const xmlStr = await files.get('content.xml').text();
+    const xml = new DOMParser().parseFromString(xmlStr, 'application/xml');
+    const cells = {};
+    const table = xml.getElementsByTagNameNS('*', 'table')[0];
+    if (table) {
+      let r = 0;
+      for (const tr of table.getElementsByTagNameNS('*', 'table-row')) {
+        let c = 0;
+        for (const tc of tr.getElementsByTagNameNS('*', 'table-cell')) {
+          const rep = Math.min(26, Number(tc.getAttribute('table:number-columns-repeated') || tc.getAttribute('number-columns-repeated') || 1));
+          const val = (tc.getAttribute('office:value') || tc.textContent || '').trim();
+          if (val !== '') {
+            const col = String.fromCharCode(65 + (c % 26));
+            cells[col + (r + 1)] = val;
+          }
+          c += rep;
+          if (c >= 26) break;
+        }
+        r++;
+        if (r >= 200) break;
+      }
+    }
+    return { cells, rawSource: xmlStr };
+  }
+
+  async function parseOdp(buf) {
+    const files = await unzip(buf);
+    if (!files.has('content.xml')) throw new Error('content.xml not found in .odp');
+    const xmlStr = await files.get('content.xml').text();
+    const xml = new DOMParser().parseFromString(xmlStr, 'application/xml');
+    const slides = [];
+    for (const pg of xml.getElementsByTagNameNS('*', 'page')) {
+      const paras = [];
+      for (const p of pg.getElementsByTagNameNS('*', 'p')) {
+        const t = (p.textContent || '').trim();
+        if (t) paras.push(t);
+      }
+      slides.push({
+        title: paras[0] || `Slide ${slides.length + 1}`,
+        subtitle: paras.length > 2 ? paras[1] : '',
+        body: paras.slice(paras.length > 2 ? 2 : 1).map((x) => '• ' + x).join('\n'),
+        notes: '',
+      });
+    }
+    return { slides: slides.length ? slides : [{ title: 'Empty ODP', subtitle: '', body: '', notes: '' }], rawSource: xmlStr };
+  }
+
+  function parseDelimited(text, sep) {
+    const cells = {};
+    String(text || '').split(/\r?\n/).forEach((ln, r) => {
+      if (!ln.trim() || r >= 200) return;
+      ln.split(sep).forEach((val, c) => {
+        const clean = val.replace(/^"|"$/g, '').trim();
+        if (clean !== '' && c < 26) cells[String.fromCharCode(65 + c) + (r + 1)] = clean;
+      });
+    });
+    return cells;
+  }
+
   /* --- 6. Plain Text & Markdown to Preserved Page HTML --- */
   function plainToHtml(txt, title) {
     const paras = String(txt || '').split(/\r?\n\r?\n+/);
@@ -384,9 +460,46 @@
       const res = await parseXlsx(await file.arrayBuffer());
       return Object.assign(CW.defaultDoc('sheet', baseName), { cells: res.cells, styles: {}, rawSource: res.rawSource, origExt: 'xlsx', origName: name });
     }
+    if (low.endsWith('.ods')) {
+      const res = await parseOds(await file.arrayBuffer());
+      return Object.assign(CW.defaultDoc('sheet', baseName), { cells: res.cells, styles: {}, rawSource: res.rawSource, origExt: 'ods', origName: name });
+    }
+    if (low.endsWith('.tsv') || low.endsWith('.csv')) {
+      const raw = await file.text();
+      return Object.assign(CW.defaultDoc('sheet', baseName), { cells: parseDelimited(raw, low.endsWith('.tsv') ? '\t' : ','), styles: {}, rawSource: raw, origExt: low.endsWith('.tsv') ? 'tsv' : 'csv', origName: name });
+    }
+    if (low.endsWith('.xls') || low.endsWith('.wks')) {
+      const rawText = extractLegacyBinaryText(await file.arrayBuffer());
+      const cells = {};
+      rawText.split(/\r?\n/).filter((x) => x.trim()).slice(0, 120).forEach((line, r) => {
+        line.split(/\t| {2,}/).slice(0, 12).forEach((cell, c) => {
+          if (cell.trim()) cells[String.fromCharCode(65 + c) + (r + 1)] = cell.trim();
+        });
+      });
+      return Object.assign(CW.defaultDoc('sheet', baseName), { cells, styles: {}, rawSource: rawText, origExt: low.endsWith('.wks') ? 'wks' : 'xls', origName: name });
+    }
     if (low.endsWith('.pptx')) {
       const res = await parsePptx(await file.arrayBuffer());
       return Object.assign(CW.defaultDoc('slides', baseName), { slides: res.slides, activeSlide: 0, rawSource: res.rawSource, origExt: 'pptx', origName: name });
+    }
+    if (low.endsWith('.odp')) {
+      const res = await parseOdp(await file.arrayBuffer());
+      return Object.assign(CW.defaultDoc('slides', baseName), { slides: res.slides, activeSlide: 0, rawSource: res.rawSource, origExt: 'odp', origName: name });
+    }
+    if (low.endsWith('.ppt')) {
+      const rawText = extractLegacyBinaryText(await file.arrayBuffer());
+      const chunks = rawText.split(/\n{2,}/).filter((x) => x.trim()).slice(0, 40);
+      const slides = chunks.length
+        ? chunks.map((ch, i) => {
+            const ls = ch.split('\n').filter(Boolean);
+            return { title: ls[0] || `Slide ${i + 1}`, subtitle: '', body: ls.slice(1).map((x) => '• ' + x).join('\n'), notes: '' };
+          })
+        : [{ title: baseName, subtitle: 'Legacy PPT', body: rawText, notes: '' }];
+      return Object.assign(CW.defaultDoc('slides', baseName), { slides, activeSlide: 0, rawSource: rawText, origExt: 'ppt', origName: name });
+    }
+    if (low.endsWith('.odt')) {
+      const res = await parseOdt(await file.arrayBuffer());
+      return Object.assign(CW.defaultDoc('word', baseName), { html: res.html, rawSource: res.rawSource, origExt: 'odt', origName: name });
     }
     if (low.endsWith('.rtf')) {
       const raw = await file.text();
