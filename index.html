@@ -23,6 +23,7 @@
       <span class="cw-dirty" id="cwDirty" title="Unsaved changes"></span>
     </div>
     <div class="cw-win-right">
+      <button type="button" class="cw-qbtn" id="cwCodeViewBtn" title="Toggle View as Formatted Page vs View as Raw Code">📄 Page</button>
       <button type="button" class="cw-qbtn cw-mode-pill" id="cwViewEditBtn" title="Switch between View Mode and Edit Mode">✎ Edit</button>
       <button type="button" class="cw-qbtn cw-hl-btn" id="cwHighlightBtn" title="Toggle Highlighter & Pin Callout Mode (H)">🖍 Highlight</button>
       <button type="button" class="cw-qbtn" id="cwPinsBtn" title="Show Document Callout Pins">📌 <span id="cwPinsCount">0</span></button>
@@ -76,9 +77,10 @@
 <!-- Toast Notification -->
 <div class="cw-toast" id="cwToast" style="display:none"></div>
 <!-- Hidden File Input -->
-<input type="file" id="cwFileInput" style="display:none" accept=".cw.json,.json,.txt,.md,.csv,.html,.htm,.pdf,.epub,.png,.jpg,.jpeg,.webp,.gif,.svg,.bmp,.ico">
+<input type="file" id="cwFileInput" style="display:none" accept=".cw.json,.json,.docx,.doc,.xlsx,.pptx,.rtf,.wri,.wps,.txt,.md,.csv,.html,.htm,.pdf,.epub,.png,.jpg,.jpeg,.webp,.gif,.svg,.bmp,.ico">
 
-<script src="js/craftworks-core.js?v=20261214d"></script>
+<script src="js/craftworks-core.js?v=20261214e"></script>
+<script src="js/craftworks-import.js?v=20261214e"></script>
 <script src="js/mod-word.js?v=20261214a"></script>
 <script src="js/mod-notepad.js?v=20261214a"></script>
 <script src="js/mod-sheet.js?v=20261214a"></script>
@@ -87,6 +89,6 @@
 <script src="js/mod-image.js?v=20261214a"></script>
 <script src="js/mod-viewer.js?v=20261214a"></script>
 <script src="js/craftworks-highlighter.js?v=20261214c"></script>
-<script src="js/craftworks-app.js?v=20261214d"></script>
+<script src="js/craftworks-app.js?v=20261214e"></script>
 </body>
 </html>

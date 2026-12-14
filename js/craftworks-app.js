@@ -187,14 +187,54 @@
       }
     }
     document.getElementById('cwDocName').value = doc.title || 'Untitled';
-    const modFn = state.modules[mod];
-    if (modFn) {
-      try { activeCtrl = modFn(doc, host) || null; }
-      catch (err) { toast('Module error: ' + err.message); console.error(err); }
+    const cvBtn = document.getElementById('cwCodeViewBtn');
+    if (cvBtn) {
+      cvBtn.textContent = state.codeView ? '</> Code' : '📄 Page';
+      cvBtn.classList.toggle('on', Boolean(state.codeView));
+    }
+    if (state.codeView) {
+      renderCodeView(doc, host);
+    } else {
+      const modFn = state.modules[mod];
+      if (modFn) {
+        try { activeCtrl = modFn(doc, host) || null; }
+        catch (err) { toast('Module error: ' + err.message); console.error(err); }
+      }
     }
     renderDocTabs();
     fitProportional();
     if (window.CraftWorksHighlighter) window.CraftWorksHighlighter.refresh();
+  }
+
+  function renderCodeView(doc, host) {
+    const raw = doc.rawSource != null ? String(doc.rawSource)
+      : doc.html != null ? String(doc.html)
+      : doc.text != null ? String(doc.text)
+      : doc.csv != null ? String(doc.csv)
+      : JSON.stringify(doc, null, 2);
+    const wrap = mk('div', 'cw-np-wrap');
+    const gutter = mk('div', 'cw-np-gutter');
+    const ed = mk('textarea', 'cw-np-ed');
+    ed.readOnly = true;
+    ed.value = raw;
+    const lines = raw.split('\n');
+    gutter.textContent = lines.map((_, i) => i + 1).join('\n');
+    ed.addEventListener('scroll', () => { gutter.scrollTop = ed.scrollTop; });
+    wrap.append(gutter, ed);
+    host.append(wrap);
+    buildRibbon([
+      {
+        label: 'Preserved Source',
+        items: [
+          { big: true, icon: '📄', label: 'Page View', onClick: () => { state.codeView = false; openModule(state.activeMod); } },
+          { stack: [
+            { icon: '📋', label: 'Copy Raw Code', onClick: () => navigator.clipboard && navigator.clipboard.writeText(raw).then(() => toast('Copied raw source')) },
+            { icon: '⬇', label: 'Download Raw', onClick: () => downloadFile(doc.origName || ((doc.title || 'source') + '.' + (doc.origExt || 'txt')), raw, 'text/plain') },
+          ] },
+        ],
+      },
+    ]);
+    setStatus(`Code View (${(doc.origExt || doc.mod).toUpperCase()}) · ${lines.length} lines · ${raw.length.toLocaleString()} bytes`, 'Preserved Original Source');
   }
 
   /* Proportional auto-fit engine for SynCraft cards and narrow embedded panes */
@@ -246,7 +286,14 @@
   function applyViewEditState() {
     document.body.classList.toggle('cw-view', Boolean(state.readonly));
     document.body.classList.toggle('cw-single', Boolean(state.single));
-    const veBtn = document.getElementById('cwViewEditBtn');
+    const cvBtn = document.getElementById('cwCodeViewBtn');
+  if (cvBtn) {
+    cvBtn.onclick = () => {
+      state.codeView = !state.codeView;
+      openModule(state.activeMod);
+    };
+  }
+  const veBtn = document.getElementById('cwViewEditBtn');
     if (veBtn) {
       veBtn.textContent = state.readonly ? '👁 View Mode' : '✎ Edit Mode';
       veBtn.title = state.locked ? 'Locked in View Only mode by host app' : 'Click to toggle View Mode / Edit Mode';
@@ -274,7 +321,7 @@
     add('🖼️', 'Open Image Viewer', () => openOrCreate('image'));
     add('📚', 'Open PDF / EPUB Viewer', () => openOrCreate('viewer'));
     menu.append(mk('div', 'cw-fsep'));
-    add('📂', 'Open File (.cw.json, .pdf, .epub, image, .csv, .txt, .md)...', () => document.getElementById('cwFileInput').click());
+    add('📂', 'Open File (.docx, .doc, .xlsx, .pptx, .rtf, .wri, .wps, .pdf, .epub, .html, .md, .txt, .csv, image)...', () => document.getElementById('cwFileInput').click());
     add('💾', 'Save Locally (Ctrl+S)', () => saveAll(false));
     add('⬇', 'Download CraftWorks File (.cw.json)', () => {
       const d = getActiveDoc();
@@ -288,7 +335,7 @@
     ov.style.display = 'flex';
   }
 
-  function handleFileImport(file) {
+  async function handleFileImport(file) {
     if (!file) return;
     const name = file.name || 'Imported';
     const low = name.toLowerCase();
@@ -307,6 +354,24 @@
       openModule('image');
       if (activeCtrl && activeCtrl.loadFile) activeCtrl.loadFile(file);
       return;
+    }
+    if (window.CraftWorksImport && /\.(docx|doc|xlsx|pptx|rtf|wri|wps|html|htm|md|txt)$/i.test(low)) {
+      try {
+        const imported = await window.CraftWorksImport.importFile(file);
+        if (imported) {
+          state.docs.push(imported);
+          state.activeDocId = imported.id;
+          state.codeView = false;
+          saveAll(true);
+          openModule(imported.mod);
+          toast(`Preserved & opened "${name}" (${(imported.origExt || '').toUpperCase()})`);
+          return;
+        }
+      } catch (err) {
+        toast('Import error: ' + err.message);
+        console.error(err);
+        return;
+      }
     }
     const reader = new FileReader();
     reader.onload = () => {
@@ -363,6 +428,13 @@
   }
   applyViewEditState();
 
+  const cvBtn = document.getElementById('cwCodeViewBtn');
+  if (cvBtn) {
+    cvBtn.onclick = () => {
+      state.codeView = !state.codeView;
+      openModule(state.activeMod);
+    };
+  }
   const veBtn = document.getElementById('cwViewEditBtn');
   if (veBtn) {
     veBtn.onclick = () => {
