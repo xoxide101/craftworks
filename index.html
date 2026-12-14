@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>CraftWorks — Office Suite &amp; Document Plugin</title>
-<link rel="stylesheet" href="css/craftworks.css?v=20261214-sec">
+<link rel="stylesheet" href="css/craftworks.css?v=20261214-layer">
 </head>
 <body>
 <div id="cw-app" class="cw-app">
@@ -54,8 +54,11 @@
   <!-- Document Tabs Strip -->
   <div class="cw-doctabs" id="cwDocTabs"></div>
 
-  <!-- Main Workspace -->
-  <main class="cw-workspace" id="cwWorkspace"></main>
+  <!-- Main Workspace + Docked Layers/Pins Side Column (No Floating Popups) -->
+  <div class="cw-stage-row" id="cwStageRow">
+    <main class="cw-workspace" id="cwWorkspace"></main>
+    <aside class="cw-layers-dock" id="cwLayersDock" style="display:none" aria-label="Document Layers and Callout Pins"></aside>
+  </div>
 
   <!-- Classic Office Status Bar with Live Stats & Zoom Slider -->
   <footer class="cw-statusbar" id="cwStatusbar">
@@ -89,7 +92,7 @@
 <script src="js/mod-slides.js?v=20261214-sec"></script>
 <script src="js/mod-image.js?v=20261214-sec"></script>
 <script src="js/mod-viewer.js?v=20261214-sec"></script>
-<script src="js/craftworks-highlighter.js?v=20261214-sec"></script>
+<script src="js/craftworks-highlighter.js?v=20261214-layer"></script>
 <script src="js/craftworks-app.js?v=20261214-sec"></script>
 </body>
 </html>

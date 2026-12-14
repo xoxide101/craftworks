@@ -1,9 +1,8 @@
-/* CraftWorks Universal Highlighter & Pin Callout System (js/craftworks-highlighter.js)
-   Works across ALL 7 modules (Word, Spreadsheet, Graphs, Notepad, Slides, Image, PDF/EPUB)
-   in BOTH View Mode and Edit Mode:
-   - Text Highlight: select any text to highlight & auto-assign a Pin ID (#P1, #P2, ...)
-   - Region Pin: click/drag a highlight callout box over any chart, image, slide, sheet, or page
-   - Tracks multiple callouts per document & session, persists in doc.pins, and emits cw:pin to host apps */
+/* CraftWorks Inline Document Layer & Pin Callout System (js/craftworks-highlighter.js)
+   Everything renders as a live object/layer inside the document — ZERO popups or browser prompt() dialogs!
+   - Highlight Layer sits directly over the document with inline editable callout tags
+   - Docked Layers & Pins panel sits side-by-side inside the workspace grid (never a floating popup)
+   - Toggleable Layer Visibility (👁 Show/Hide), multiple callout pins per document & session, cw:pin sync */
 (function () {
   'use strict';
   const CW = window.CraftWorks;
@@ -19,10 +18,10 @@
   let active = false;
   let tool = 'region'; // 'region' | 'text'
   let colorIdx = 0;
-  let drawerOpen = false;
+  let dockOpen = false;
+  let layerVisible = true;
   let hlBarEl = null;
   let layerEl = null;
-  let drawerEl = null;
 
   function ensurePins(doc) {
     if (!doc) return [];
@@ -77,15 +76,16 @@
       quote: '',
       note: '',
       rect: null,
+      visible: true,
       createdAt: Date.now(),
     }, partial);
     ensurePins(doc).push(pin);
     markDirty();
     updateBadge();
     renderLayer();
-    if (drawerOpen) renderDrawer();
+    if (dockOpen) renderDock();
     emitPin('add', pin, doc);
-    toast(`📌 Highlighted & pinned as ${pin.shortId} (${pin.fullId})`);
+    toast(`📌 Layer object ${pin.shortId} added (${pin.fullId})`);
     return pin;
   }
 
@@ -98,9 +98,7 @@
       return;
     }
     const inline = document.querySelector(`.cw-inline-pin[data-pin="${shortId}"]`);
-    if (inline) {
-      inline.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
+    if (inline) inline.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
 
   function renderBar() {
@@ -108,21 +106,17 @@
     if (!active) return;
     const { mk, state } = CW;
     const bar = mk('div', 'cw-hl-bar');
-    bar.append(mk('strong', null, '🖍 Highlighter Mode:'));
+    bar.append(mk('strong', null, '🖍 Highlight Layer:'));
 
     const mkTool = (id, lbl) => {
       const b = mk('button', 'cw-rsub' + (tool === id ? ' on' : ''), lbl);
       b.type = 'button';
-      b.onclick = () => {
-        tool = id;
-        renderBar();
-        renderLayer();
-      };
+      b.onclick = () => { tool = id; renderBar(); renderLayer(); };
       return b;
     };
     bar.append(
-      mkTool('region', '▭ Drag Area Pin'),
-      mkTool('text', '📝 Select Text Pin'),
+      mkTool('region', '▭ Area Object'),
+      mkTool('text', '📝 Text Highlight'),
     );
 
     COLORS.forEach((c, idx) => {
@@ -134,19 +128,24 @@
       bar.append(sw);
     });
 
+    const visBtn = mk('button', 'cw-rsub' + (layerVisible ? ' on' : ''), layerVisible ? '👁 Layer On' : '🙈 Layer Off');
+    visBtn.type = 'button';
+    visBtn.onclick = () => { layerVisible = !layerVisible; renderBar(); renderLayer(); };
+    bar.append(visBtn);
+
     const tip = mk('span', null, tool === 'region'
-      ? `Click or drag anywhere on the document to pin a callout · Session ${state.sessionId}`
-      : `Select any text on the page to highlight & pin it · Session ${state.sessionId}`);
+      ? `Drag anywhere on document to place a live callout layer · ${state.sessionId}`
+      : `Select text to highlight inline · ${state.sessionId}`);
     tip.style.marginLeft = 'auto';
     tip.style.opacity = '0.85';
 
-    const done = mk('button', 'cw-rsub', '✕ Exit');
+    const done = mk('button', 'cw-rsub', '✕ Done');
     done.type = 'button';
     done.onclick = () => setActive(false);
 
     bar.append(tip, done);
-    const ws = document.getElementById('cwWorkspace');
-    if (ws && ws.parentNode) ws.parentNode.insertBefore(bar, ws);
+    const stage = document.getElementById('cwStageRow');
+    if (stage && stage.parentNode) stage.parentNode.insertBefore(bar, stage);
     hlBarEl = bar;
   }
 
@@ -157,13 +156,13 @@
     const doc = CW.getActiveDoc();
     if (!doc || CW.state.activeMod === 'hub') return;
 
-    const { mk } = CW;
+    const { mk, markDirty } = CW;
     const layer = mk('div', 'cw-hl-layer' + (active && tool === 'region' ? ' drawing' : ''));
+    layer.style.display = layerVisible ? 'block' : 'none';
     layerEl = layer;
 
-    // Render all saved region pins for this doc/module
     ensurePins(doc)
-      .filter((p) => p.kind === 'region' && p.rect && p.mod === CW.state.activeMod)
+      .filter((p) => p.kind === 'region' && p.rect && p.mod === CW.state.activeMod && p.visible !== false)
       .forEach((p) => {
         const box = mk('div', 'cw-hl-box');
         box.dataset.pin = p.shortId;
@@ -173,10 +172,26 @@
         box.style.height = p.rect.h + '%';
         box.style.borderColor = p.color;
         box.style.background = p.fill;
-        const tag = mk('span', 'cw-pin-tag', `📌 ${p.shortId}${p.note ? ' · ' + p.note.slice(0, 18) : ''}`);
+
+        // Inline editable label right on the document object (no popup!)
+        const tag = mk('span', 'cw-pin-tag');
         tag.style.background = p.color;
+        tag.append(mk('span', null, `📌 ${p.shortId}`));
+        const inlineNote = mk('input', 'cw-pin-inline-edit');
+        inlineNote.type = 'text';
+        inlineNote.value = p.note || '';
+        inlineNote.placeholder = 'note...';
+        inlineNote.onclick = (e) => e.stopPropagation();
+        inlineNote.onmousedown = (e) => e.stopPropagation();
+        inlineNote.oninput = () => {
+          p.note = inlineNote.value;
+          markDirty();
+          if (dockOpen) renderDock();
+          emitPin('update', p, doc);
+        };
+        tag.append(inlineNote);
         box.append(tag);
-        box.title = `${p.fullId}${p.note ? '\n' + p.note : '\nClick to open Pins drawer'}`;
+        box.title = `${p.fullId} — click to select in Layers panel`;
         box.onclick = (e) => {
           e.stopPropagation();
           emitPin('select', p, doc);
@@ -185,7 +200,7 @@
         layer.append(box);
       });
 
-    // Drag-to-highlight region handler
+    // Drag-to-place highlight layer object (zero prompt() popups!)
     if (active && tool === 'region') {
       let startX = 0, startY = 0, draft = null;
       layer.addEventListener('mousedown', (e) => {
@@ -215,18 +230,17 @@
           document.removeEventListener('mouseup', onUp);
           const cx = ((ev.clientX - r.left) / r.width) * 100;
           const cy = ((ev.clientY - r.top) / r.height) * 100;
-          const w = Math.max(4, Math.abs(cx - startX));
-          const h = Math.max(4, Math.abs(cy - startY));
           const rect = {
             x: Math.round(Math.min(startX, cx) * 10) / 10,
             y: Math.round(Math.min(startY, cy) * 10) / 10,
-            w: Math.round(w * 10) / 10,
-            h: Math.round(h * 10) / 10,
+            w: Math.round(Math.max(5, Math.abs(cx - startX)) * 10) / 10,
+            h: Math.round(Math.max(4, Math.abs(cy - startY)) * 10) / 10,
           };
           if (draft) draft.remove();
-          const note = prompt('Optional callout note for this highlighted section (leave blank for none):', '');
-          if (note === null) return;
-          addPin(doc, { kind: 'region', rect, note: note.trim() });
+          const newPin = addPin(doc, { kind: 'region', rect, note: '' });
+          // Focus inline label right on the new document object
+          const inp = layerEl && layerEl.querySelector(`.cw-hl-box[data-pin="${newPin.shortId}"] .cw-pin-inline-edit`);
+          if (inp) inp.focus();
         };
         document.addEventListener('mousemove', onMove);
         document.addEventListener('mouseup', onUp);
@@ -236,7 +250,6 @@
     ws.append(layer);
   }
 
-  // Text selection highlight handler (works in Word, Notepad Preview, Slides, EPUB)
   document.addEventListener('mouseup', () => {
     if (!active || tool !== 'text') return;
     const ws = document.getElementById('cwWorkspace');
@@ -266,27 +279,28 @@
       badge.onclick = () => openDrawer(true);
       span.after(badge);
       sel.removeAllRanges();
-      // Persist inline HTML highlight if we're in Word mode
       const paper = ws.querySelector('.cw-paper');
       if (paper && doc.mod === 'word') doc.html = paper.innerHTML;
     } catch {
-      // Multi-block selection still gets recorded cleanly in doc.pins!
       sel.removeAllRanges();
     }
   });
 
-  function renderDrawer() {
-    if (drawerEl) { drawerEl.remove(); drawerEl = null; }
-    if (!drawerOpen) return;
+  function renderDock() {
+    const dock = document.getElementById('cwLayersDock');
+    if (!dock) return;
+    dock.textContent = '';
+    if (!dockOpen) { dock.style.display = 'none'; return; }
+    dock.style.display = 'flex';
+
     const { mk, state, markDirty, toast, downloadFile } = CW;
     const doc = CW.getActiveDoc();
     const pins = ensurePins(doc);
 
-    const d = mk('aside', 'cw-pins-drawer');
     const head = mk('div', 'cw-pins-head');
     const hLeft = mk('div');
     hLeft.append(
-      mk('strong', null, `📌 Callout Pins (${pins.length})`),
+      mk('strong', null, `📑 Document Layers (${pins.length})`),
       mk('div', null, `Session: ${state.sessionId}`),
     );
     hLeft.lastChild.style.cssText = 'font-size:11px;color:var(--cw-muted);font-family:ui-monospace,Consolas,monospace';
@@ -297,8 +311,8 @@
 
     const body = mk('div', 'cw-pins-body');
     if (!pins.length) {
-      const empty = mk('div', null, 'No highlights yet. Click 🖍 Highlight in the top bar to drag an area callout or highlight text — each highlight gets a tracked Pin ID (P1, P2, ...).');
-      empty.style.cssText = 'font-size:12.5px;color:var(--cw-muted);padding:12px';
+      const empty = mk('div', null, 'No highlight layer objects yet. Click 🖍 Highlight in the top bar and drag on the document to place inline callout objects (P1, P2, ...).');
+      empty.style.cssText = 'font-size:12px;color:var(--cw-muted);padding:10px';
       body.append(empty);
     } else {
       pins.forEach((p, idx) => {
@@ -306,44 +320,32 @@
         const ch = mk('div', 'cw-pin-card-head');
         const idPill = mk('span', 'cw-pin-id', `📌 ${p.shortId}`);
         idPill.style.background = p.color;
+        const visB = mk('button', 'cw-rsub', p.visible === false ? '🙈' : '👁');
+        visB.type = 'button'; visB.title = 'Toggle object visibility';
+        visB.onclick = () => { p.visible = p.visible === false; markDirty(); renderLayer(); renderDock(); };
         const fullTxt = mk('span', null, p.fullId);
-        fullTxt.style.cssText = 'font:600 10.5px ui-monospace,Consolas,monospace;color:var(--cw-muted);overflow:hidden;text-overflow:ellipsis';
+        fullTxt.style.cssText = 'font:600 10px ui-monospace,Consolas,monospace;color:var(--cw-muted);overflow:hidden;text-overflow:ellipsis;flex:1';
         const del = mk('button', 'cw-rsub', '🗑');
-        del.type = 'button';
-        del.title = 'Delete pin';
+        del.type = 'button'; del.title = 'Remove layer object';
         del.onclick = () => {
-          pins.splice(idx, 1);
-          markDirty();
-          updateBadge();
-          renderLayer();
-          renderDrawer();
-          emitPin('delete', p, doc);
+          pins.splice(idx, 1); markDirty(); updateBadge(); renderLayer(); renderDock(); emitPin('delete', p, doc);
         };
-        ch.append(idPill, fullTxt, del);
+        ch.append(idPill, fullTxt, visB, del);
         card.append(ch);
 
         if (p.quote) card.append(mk('div', 'cw-pin-quote', `“${p.quote}”`));
-        else if (p.rect) card.append(mk('div', 'cw-pin-quote', `Area (${p.rect.x}%, ${p.rect.y}%) · ${p.rect.w}% × ${p.rect.h}%`));
+        else if (p.rect) card.append(mk('div', 'cw-pin-quote', `Layer Object (${p.rect.x}%, ${p.rect.y}%) · ${p.rect.w}%×${p.rect.h}%`));
 
         const noteInp = mk('textarea', 'cw-pin-note');
         noteInp.rows = 2;
-        noteInp.placeholder = 'Add callout note or comment...';
+        noteInp.placeholder = 'Callout note...';
         noteInp.value = p.note || '';
-        noteInp.oninput = () => {
-          p.note = noteInp.value;
-          markDirty();
-          renderLayer();
-          emitPin('update', p, doc);
-        };
+        noteInp.oninput = () => { p.note = noteInp.value; markDirty(); renderLayer(); emitPin('update', p, doc); };
         card.append(noteInp);
 
         const acts = mk('div', 'cw-rrow');
-        const jumpB = mk('button', 'cw-rsub', '🎯 Locate');
-        jumpB.type = 'button';
-        jumpB.onclick = () => { flashPin(p.shortId); emitPin('select', p, doc); };
-        const copyB = mk('button', 'cw-rsub', '📋 Copy ID');
-        copyB.type = 'button';
-        copyB.onclick = () => navigator.clipboard && navigator.clipboard.writeText(p.fullId).then(() => toast('Copied ' + p.fullId));
+        const jumpB = mk('button', 'cw-rsub', '🎯 Locate'); jumpB.type = 'button'; jumpB.onclick = () => { flashPin(p.shortId); emitPin('select', p, doc); };
+        const copyB = mk('button', 'cw-rsub', '📋 ID'); copyB.type = 'button'; copyB.onclick = () => navigator.clipboard && navigator.clipboard.writeText(p.fullId).then(() => toast('Copied ' + p.fullId));
         acts.append(jumpB, copyB);
         card.append(acts);
         body.append(card);
@@ -351,17 +353,13 @@
     }
 
     const foot = mk('div', 'cw-pins-head');
-    const expB = mk('button', 'cw-rsub', '⬇ Export Pins JSON');
-    expB.type = 'button';
-    expB.onclick = () => downloadFile((doc ? doc.title : 'doc') + '-pins.json', JSON.stringify({ sessionId: state.sessionId, docId: doc && doc.id, pins }, null, 2), 'application/json');
-    const hlNow = mk('button', 'cw-rsub on', active ? '🖍 Highlighting ON' : '🖍 Start Highlight');
-    hlNow.type = 'button';
-    hlNow.onclick = () => { setActive(!active); renderDrawer(); };
+    const expB = mk('button', 'cw-rsub', '⬇ JSON'); expB.type = 'button';
+    expB.onclick = () => downloadFile((doc ? doc.title : 'doc') + '-layers.json', JSON.stringify({ sessionId: state.sessionId, docId: doc && doc.id, pins }, null, 2), 'application/json');
+    const hlNow = mk('button', 'cw-rsub on', active ? '🖍 Active' : '🖍 Add Layer'); hlNow.type = 'button';
+    hlNow.onclick = () => { setActive(!active); renderDock(); };
     foot.append(expB, hlNow);
 
-    d.append(head, body, foot);
-    document.body.appendChild(d);
-    drawerEl = d;
+    dock.append(head, body, foot);
   }
 
   function setActive(on) {
@@ -372,16 +370,16 @@
   }
 
   function openDrawer(on) {
-    drawerOpen = Boolean(on);
-    renderDrawer();
+    dockOpen = Boolean(on);
+    renderDock();
   }
 
   function refresh() {
     updateBadge();
     renderBar();
     renderLayer();
-    if (drawerOpen) renderDrawer();
+    if (dockOpen) renderDock();
   }
 
-  window.CraftWorksHighlighter = { setActive, toggle: () => setActive(!active), openDrawer, toggleDrawer: () => openDrawer(!drawerOpen), refresh, addPin, flashPin };
+  window.CraftWorksHighlighter = { setActive, toggle: () => setActive(!active), openDrawer, toggleDrawer: () => openDrawer(!dockOpen), refresh, addPin, flashPin };
 })();
