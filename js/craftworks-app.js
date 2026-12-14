@@ -211,11 +211,11 @@
   }
 
   function emitViewState() {
-    if (!state.embed || !window.parent || window.parent === window) return;
+    if (!state.embed) return;
     const ws = document.getElementById('cwWorkspace');
     const scroller = ws && (ws.querySelector('.cw-word-wrap, .cw-grid-scroll, .cw-sl-main') || ws);
     const doc = getActiveDoc();
-    window.parent.postMessage({
+    CW.postToParent({
       type: 'cw:viewState',
       docId: doc ? doc.id : null,
       mod: state.activeMod,
@@ -223,7 +223,7 @@
       scrollY: scroller ? Math.round(scroller.scrollTop) : 0,
       scrollX: scroller ? Math.round(scroller.scrollLeft) : 0,
       activeSlide: doc && typeof doc.activeSlide === 'number' ? doc.activeSlide : 0,
-    }, '*');
+    });
   }
 
   function renderCodeView(doc, host) {
@@ -485,9 +485,7 @@
   };
   document.getElementById('cwPluginSaveBtn').onclick = () => {
     saveAll(true);
-    if (window.parent && window.parent !== window) {
-      window.parent.postMessage({ type: 'cw:done', doc: getActiveDoc() }, '*');
-    }
+    CW.postToParent({ type: 'cw:done', doc: getActiveDoc() });
   };
   document.getElementById('cwDocName').oninput = (e) => {
     const d = getActiveDoc();
@@ -517,8 +515,9 @@
     else if (e.key === 'F5' && state.activeMod === 'slides' && activeCtrl && activeCtrl.present) { e.preventDefault(); activeCtrl.present(); }
   });
 
-  // Plugin postMessage listener (for host apps embedding CraftWorks)
+  // Plugin postMessage listener (STRICT same-origin parent check — rejects any third-party framer)
   window.addEventListener('message', (e) => {
+    if (!CW.isTrustedParent(e)) return;
     const msg = e.data;
     if (!msg || typeof msg !== 'object') return;
     if (msg.type === 'cw:load') {
@@ -535,6 +534,7 @@
       if (msg.scale != null) state.scaleOverride = msg.scale === 'auto' ? 'auto' : Number(msg.scale);
       const base = defaultDoc(mod, msg.title || (msg.doc && msg.doc.title));
       const merged = Object.assign(base, msg.doc || {}, { mod, id: (msg.doc && msg.doc.id) || base.id });
+      if (merged.html) merged.html = CW.sanitizeHtml(merged.html);
       if (typeof msg.slide === 'number') merged.activeSlide = msg.slide;
       if (typeof msg.scrollY === 'number') merged.scrollY = msg.scrollY;
       const idx = state.docs.findIndex((d) => d.id === merged.id);
@@ -556,9 +556,7 @@
       applyViewEditState();
       openModule(state.activeMod);
     } else if (msg.type === 'cw:get') {
-      if (window.parent && window.parent !== window) {
-        window.parent.postMessage({ type: 'cw:save', doc: getActiveDoc() }, '*');
-      }
+      CW.postToParent({ type: 'cw:save', doc: getActiveDoc() });
     } else if (msg.type === 'cw:setMode' && msg.mode) {
       openModule(msg.mode);
     }
@@ -584,7 +582,7 @@
     if (d) d.scrollY = state.initScrollY;
   }
   openModule(state.activeMod);
-  if (state.embed && window.parent && window.parent !== window) {
-    window.parent.postMessage({ type: 'cw:ready' }, '*');
+  if (state.embed) {
+    CW.postToParent({ type: 'cw:ready' });
   }
 })();

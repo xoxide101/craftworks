@@ -613,15 +613,15 @@
       const rawText = extractLegacyBinaryText(await file.arrayBuffer());
       return Object.assign(CW.defaultDoc('word', baseName), { html: plainToHtml(rawText), rawSource: rawText, origExt: ext, origName: name });
     }
-    // Web / MHTML / AbiWord / FictionBook / XML
+    // Web / MHTML / AbiWord / FictionBook / XML (always sanitized before rendering)
     if (ext === 'html' || ext === 'htm') {
       const raw = await file.text();
       const m = /<body[^>]*>([\s\S]*?)<\/body>/i.exec(raw);
-      return Object.assign(CW.defaultDoc('word', baseName), { html: m ? m[1] : raw, rawSource: raw, origExt: ext, origName: name });
+      return Object.assign(CW.defaultDoc('word', baseName), { html: CW.sanitizeHtml(m ? m[1] : raw), rawSource: raw, origExt: ext, origName: name });
     }
     if (ext === 'mht' || ext === 'mhtml') {
       const raw = await file.text();
-      return Object.assign(CW.defaultDoc('word', baseName), { html: parseMhtml(raw), rawSource: raw, origExt: ext, origName: name });
+      return Object.assign(CW.defaultDoc('word', baseName), { html: CW.sanitizeHtml(parseMhtml(raw)), rawSource: raw, origExt: ext, origName: name });
     }
     if (['abw', 'fb2', 'xml'].includes(ext)) {
       const raw = await file.text();

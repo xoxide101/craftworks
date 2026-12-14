@@ -42,16 +42,14 @@
 
   function emitPin(action, pin, doc) {
     const { state } = CW;
-    if (window.parent && window.parent !== window) {
-      window.parent.postMessage({
-        type: 'cw:pin',
-        action,
-        pin,
-        pins: ensurePins(doc),
-        docId: doc ? doc.id : null,
-        sessionId: state.sessionId,
-      }, '*');
-    }
+    CW.postToParent({
+      type: 'cw:pin',
+      action,
+      pin,
+      pins: ensurePins(doc),
+      docId: doc ? doc.id : null,
+      sessionId: state.sessionId,
+    });
   }
 
   function updateBadge() {

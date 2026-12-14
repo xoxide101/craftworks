@@ -169,13 +169,79 @@
     } catch {}
   }
 
+  /* --- Security: Strict Same-Origin postMessage & DOM HTML Sanitizer --- */
+  function safeOrigin() {
+    return (typeof location !== 'undefined' && location.origin && location.origin !== 'null')
+      ? location.origin
+      : null;
+  }
+
+  function isTrustedParent(event) {
+    const orig = safeOrigin();
+    if (!orig) return false;
+    return Boolean(event && event.source === window.parent && event.origin === orig);
+  }
+
+  function postToParent(payload) {
+    const orig = safeOrigin();
+    if (!orig || !window.parent || window.parent === window) return;
+    try { window.parent.postMessage(payload, orig); } catch {}
+  }
+
+  function sanitizeHtml(rawHtml) {
+    const input = String(rawHtml || '');
+    if (!input) return '';
+    if (typeof DOMParser === 'undefined') {
+      // Fallback regex strip when DOMParser is unavailable
+      return input
+        .replace(/<(script|iframe|object|embed|style|link|meta|base|form)[\s\S]*?<\/\1>/gi, '')
+        .replace(/<(script|iframe|object|embed|link|meta|base)[^>]*>/gi, '')
+        .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+        .replace(/(href|src)\s*=\s*["']?\s*(?:javascript|vbscript):[^"'\s>]*/gi, '$1="#"');
+    }
+    const doc = new DOMParser().parseFromString(input, 'text/html');
+    const BLOCKED_TAGS = new Set(['SCRIPT', 'IFRAME', 'OBJECT', 'EMBED', 'APPLET', 'BASE', 'META', 'LINK', 'STYLE', 'FORM', 'INPUT', 'BUTTON', 'TEXTAREA', 'SELECT', 'TEMPLATE', 'SVG', 'MATH', 'AUDIO', 'VIDEO', 'SOURCE']);
+    const URL_ATTRS = new Set(['href', 'src', 'xlink:href', 'action', 'formaction', 'poster', 'background']);
+    const SAFE_URL = /^(?:https?:|mailto:|tel:|#|\/|\.\/|\.\.\/|blob:|data:image\/(?:png|jpe?g|gif|webp|bmp|avif);base64,)/i;
+
+    const cleanNode = (node) => {
+      const children = [...node.childNodes];
+      for (const ch of children) {
+        if (ch.nodeType === 8) { ch.remove(); continue; } // comments
+        if (ch.nodeType !== 1) continue;
+        const tag = (ch.tagName || '').toUpperCase();
+        if (BLOCKED_TAGS.has(tag)) { ch.remove(); continue; }
+        const attrs = [...ch.attributes];
+        for (const a of attrs) {
+          const name = a.name.toLowerCase();
+          const val = (a.value || '').trim();
+          if (name.startsWith('on') || name === 'srcdoc' || name === 'srcset') {
+            ch.removeAttribute(a.name);
+            continue;
+          }
+          if (URL_ATTRS.has(name)) {
+            const norm = val.replace(/[\u0000-\u0020]+/g, '');
+            if (norm && !SAFE_URL.test(norm)) ch.removeAttribute(a.name);
+          } else if (name === 'style') {
+            if (/expression\s*\(|url\s*\(\s*['"]?\s*javascript:|@import|behavior\s*:/i.test(val)) {
+              ch.removeAttribute(a.name);
+            }
+          }
+        }
+        cleanNode(ch);
+      }
+    };
+    cleanNode(doc.body);
+    return doc.body.innerHTML;
+  }
+
   function saveAll(silent) {
     try { localStorage.setItem(STORE_KEY, JSON.stringify(state.docs.slice(0, 30))); } catch {}
     state.dirty = false;
     const dot = document.getElementById('cwDirty');
     if (dot) dot.classList.remove('on');
-    if (state.embed && window.parent && window.parent !== window) {
-      window.parent.postMessage({ type: 'cw:save', doc: getActiveDoc() }, '*');
+    if (state.embed) {
+      postToParent({ type: 'cw:save', doc: getActiveDoc() });
     }
     if (!silent) toast('Saved locally');
   }
@@ -186,8 +252,8 @@
     if (d) d.updatedAt = Date.now();
     const dot = document.getElementById('cwDirty');
     if (dot) dot.classList.add('on');
-    if (state.embed && window.parent && window.parent !== window) {
-      window.parent.postMessage({ type: 'cw:change', doc: d }, '*');
+    if (state.embed) {
+      postToParent({ type: 'cw:change', doc: d });
     }
   }
 
@@ -261,6 +327,7 @@
   window.CraftWorks = {
     state, mk, uid, defaultDoc, TEMPLATES, loadAll, saveAll, markDirty,
     getActiveDoc, setStatus, toast, downloadFile, buildRibbon, THEME_KEY,
+    isTrustedParent, postToParent, sanitizeHtml,
     registerModule(name, impl) { state.modules[name] = impl; },
   };
 })();

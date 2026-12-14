@@ -249,7 +249,7 @@
       const page = mk('article');
       page.style.cssText = `width:min(780px,100%);background:${th.bg};color:${th.ink};padding:34px 42px;border-radius:8px;border:1px solid var(--cw-line);box-shadow:var(--cw-shadow);font:${doc.fontSize}px/1.7 Georgia,serif;transform-origin:top center`;
       page.style.transform = `scale(${(state.zoom || 100) / 100})`;
-      page.innerHTML = parsed.body ? parsed.body.innerHTML : rawHtml;
+      page.innerHTML = CW.sanitizeHtml(parsed.body ? parsed.body.innerHTML : rawHtml);
       chapterEl = page;
 
       const nav = mk('div');

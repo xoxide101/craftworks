@@ -50,8 +50,10 @@
     iframe.setAttribute('allow', 'clipboard-read; clipboard-write; fullscreen');
     container.appendChild(iframe);
 
+    const targetOrigin = new URL(src, window.location.href).origin;
+
     const onMessage = (e) => {
-      if (e.source !== iframe.contentWindow || !e.data || typeof e.data !== 'object') return;
+      if (e.source !== iframe.contentWindow || e.origin !== targetOrigin || !e.data || typeof e.data !== 'object') return;
       if (e.data.type === 'cw:ready') {
         if (opts.doc || opts.title || opts.pins) {
           iframe.contentWindow.postMessage({
@@ -65,7 +67,7 @@
             slide: opts.slide,
             scrollY: opts.scrollY,
             doc: Object.assign({}, opts.doc || {}, opts.pins ? { pins: opts.pins } : {}),
-          }, '*');
+          }, targetOrigin);
         }
         if (typeof opts.onReady === 'function') opts.onReady(api);
       } else if (e.data.type === 'cw:save') {
@@ -86,16 +88,16 @@
     const api = {
       iframe,
       load(doc, newMode) {
-        iframe.contentWindow && iframe.contentWindow.postMessage({ type: 'cw:load', mode: newMode || mode, doc }, '*');
+        iframe.contentWindow && iframe.contentWindow.postMessage({ type: 'cw:load', mode: newMode || mode, doc }, targetOrigin);
       },
       setViewMode(vm) {
-        iframe.contentWindow && iframe.contentWindow.postMessage({ type: 'cw:setViewMode', viewMode: vm }, '*');
+        iframe.contentWindow && iframe.contentWindow.postMessage({ type: 'cw:setViewMode', viewMode: vm }, targetOrigin);
       },
       setViewState(vs) {
-        iframe.contentWindow && iframe.contentWindow.postMessage(Object.assign({ type: 'cw:setViewState' }, vs), '*');
+        iframe.contentWindow && iframe.contentWindow.postMessage(Object.assign({ type: 'cw:setViewState' }, vs), targetOrigin);
       },
       requestSave() {
-        iframe.contentWindow && iframe.contentWindow.postMessage({ type: 'cw:get' }, '*');
+        iframe.contentWindow && iframe.contentWindow.postMessage({ type: 'cw:get' }, targetOrigin);
       },
       destroy() {
         window.removeEventListener('message', onMessage);

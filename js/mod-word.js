@@ -10,7 +10,7 @@
     const paper = mk('div', 'cw-paper');
     paper.contentEditable = state.readonly ? 'false' : 'true';
     paper.spellcheck = true;
-    paper.innerHTML = doc.html || '<p></p>';
+    paper.innerHTML = CW.sanitizeHtml(doc.html || '<p></p>');
     paper.style.transform = `scale(${(state.zoom || 100) / 100})`;
     wrap.append(paper);
     host.append(wrap);
@@ -133,7 +133,7 @@
               if (!find) return;
               const rep = prompt(`Replace "${find}" with:`, '');
               if (rep == null) return;
-              doc.html = paper.innerHTML.split(find).join(rep);
+              doc.html = CW.sanitizeHtml(paper.innerHTML.split(find).join(rep));
               paper.innerHTML = doc.html;
               markDirty(); updateStats();
               toast(`Replaced "${find}"`);
