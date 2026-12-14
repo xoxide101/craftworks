@@ -139,6 +139,14 @@
               toast(`Replaced "${find}"`);
             } },
             { icon: '🌐', label: 'Export HTML', onClick: () => downloadFile((doc.title || 'document') + '.html', `<!doctype html><html><head><meta charset="utf-8"><title>${doc.title}</title><style>body{max-width:780px;margin:32px auto;font:15px/1.6 Georgia,serif;padding:0 18px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #ccc;padding:6px 8px}</style></head><body>${paper.innerHTML}</body></html>`, 'text/html') },
+            { icon: '📄', label: 'Export .rtf', onClick: () => {
+              if (window.CraftDocs && typeof window.CraftDocs.save === 'function') {
+                window.CraftDocs.save(paper.innerHTML, 'rtf', doc.title || 'document');
+                toast('Exported .rtf via CraftDocs');
+              } else {
+                downloadFile((doc.title || 'document') + '.doc', `<html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word'><head><meta charset='utf-8'></head><body>${paper.innerHTML}</body></html>`, 'application/msword');
+              }
+            } },
             { icon: '📝', label: 'Export .doc', onClick: () => downloadFile((doc.title || 'document') + '.doc', `<html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word'><head><meta charset='utf-8'></head><body>${paper.innerHTML}</body></html>`, 'application/msword') },
           ] },
         ],

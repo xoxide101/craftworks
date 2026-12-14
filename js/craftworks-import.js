@@ -598,19 +598,31 @@
       const res = parseOdfTextXml(await file.text());
       return Object.assign(CW.defaultDoc('word', baseName), { html: res.html, rawSource: res.rawSource, origExt: ext, origName: name });
     }
-    // Rich Text Format
+    // Rich Text Format — uses shared PluginsCraft CraftDocs.rtfToHtml (with colors, sizes, alignment) + XSS sanitization
     if (ext === 'rtf') {
       const raw = await file.text();
-      return Object.assign(CW.defaultDoc('word', baseName), { html: rtfToHtml(raw), rawSource: raw, origExt: 'rtf', origName: name });
+      const rendered = (window.CraftDocs && typeof window.CraftDocs.rtfToHtml === 'function')
+        ? window.CraftDocs.rtfToHtml(raw)
+        : rtfToHtml(raw);
+      return Object.assign(CW.defaultDoc('word', baseName), { html: CW.sanitizeHtml(rendered), rawSource: raw, origExt: 'rtf', origName: name });
     }
     // Windows Write
     if (ext === 'wri') {
       const rawText = parseWri(await file.arrayBuffer());
       return Object.assign(CW.defaultDoc('word', baseName), { html: plainToHtml(rawText), rawSource: rawText, origExt: 'wri', origName: name });
     }
-    // Legacy Binary Word / Works / WordPerfect
+    // Legacy Binary Word / Works / WordPerfect (also detects RTF disguised as .doc!)
     if (['doc', 'dot', 'wps', 'wpd'].includes(ext)) {
-      const rawText = extractLegacyBinaryText(await file.arrayBuffer());
+      const buf = await file.arrayBuffer();
+      const head = new TextDecoder('ascii').decode(new Uint8Array(buf.slice(0, 12)));
+      if (/^\{\\rtf/i.test(head)) {
+        const raw = new TextDecoder('utf-8').decode(new Uint8Array(buf));
+        const rendered = (window.CraftDocs && typeof window.CraftDocs.rtfToHtml === 'function')
+          ? window.CraftDocs.rtfToHtml(raw)
+          : rtfToHtml(raw);
+        return Object.assign(CW.defaultDoc('word', baseName), { html: CW.sanitizeHtml(rendered), rawSource: raw, origExt: 'rtf', origName: name });
+      }
+      const rawText = extractLegacyBinaryText(buf);
       return Object.assign(CW.defaultDoc('word', baseName), { html: plainToHtml(rawText), rawSource: rawText, origExt: ext, origName: name });
     }
     // Web / MHTML / AbiWord / FictionBook / XML (always sanitized before rendering)
