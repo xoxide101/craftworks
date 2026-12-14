@@ -3,78 +3,10 @@
   'use strict';
   const CW = window.CraftWorks;
 
-  const colName = (c) => {
-    let s = '', n = c + 1;
-    while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); }
-    return s;
-  };
-  const colIdx = (letters) => {
-    let n = 0;
-    for (let i = 0; i < letters.length; i++) n = n * 26 + (letters.charCodeAt(i) - 64);
-    return n - 1;
-  };
-  const parseRef = (ref) => {
-    const m = /^([A-Z]+)(\d+)$/i.exec(String(ref).trim());
-    return m ? { c: colIdx(m[1].toUpperCase()), r: Number(m[2]) - 1 } : null;
-  };
-
-  function evalCell(cells, addr, seen = new Set()) {
-    const raw = cells[addr];
-    if (raw == null || raw === '') return '';
-    const str = String(raw).trim();
-    if (!str.startsWith('=')) {
-      const n = Number(str);
-      return str !== '' && !Number.isNaN(n) ? n : str;
-    }
-    if (seen.has(addr)) return '#CYCLE!';
-    seen.add(addr);
-    try {
-      let expr = str.slice(1).trim();
-
-      const getRangeNums = (a, b) => {
-        const p1 = parseRef(a), p2 = parseRef(b);
-        if (!p1 || !p2) return [];
-        const out = [];
-        for (let r = Math.min(p1.r, p2.r); r <= Math.max(p1.r, p2.r); r++) {
-          for (let c = Math.min(p1.c, p2.c); c <= Math.max(p1.c, p2.c); c++) {
-            const v = evalCell(cells, colName(c) + (r + 1), new Set(seen));
-            if (typeof v === 'number' && !Number.isNaN(v)) out.push(v);
-          }
-        }
-        return out;
-      };
-
-      // Aggregate functions: SUM, AVG/AVERAGE, MIN, MAX, COUNT
-      expr = expr.replace(/\b(SUM|AVG|AVERAGE|MIN|MAX|COUNT)\s*\(\s*([A-Z]+\d+)\s*:\s*([A-Z]+\d+)\s*\)/gi, (_, fn, a, b) => {
-        const nums = getRangeNums(a, b);
-        const f = fn.toUpperCase();
-        if (f === 'COUNT') return String(nums.length);
-        if (!nums.length) return '0';
-        if (f === 'SUM') return String(nums.reduce((s, x) => s + x, 0));
-        if (f === 'AVG' || f === 'AVERAGE') return String(nums.reduce((s, x) => s + x, 0) / nums.length);
-        if (f === 'MIN') return String(Math.min(...nums));
-        if (f === 'MAX') return String(Math.max(...nums));
-        return '0';
-      });
-
-      // Simple IF(cond, a, b)
-      expr = expr.replace(/\bIF\s*\(([^,]+),([^,]+),([^)]+)\)/gi, '(($1)?($2):($3))');
-
-      // Replace cell references with numeric values
-      expr = expr.replace(/\b([A-Z]+\d+)\b/g, (_, ref) => {
-        const v = evalCell(cells, ref.toUpperCase(), new Set(seen));
-        if (typeof v === 'number') return String(v);
-        if (v === '') return '0';
-        return JSON.stringify(String(v));
-      });
-
-      if (/[^0-9+\-*/().,<>=!?: "'&|]/.test(expr)) return '#ERR';
-      const val = Function('"use strict";return (' + expr + ')')();
-      return typeof val === 'number' && !Number.isFinite(val) ? '#DIV/0!' : val;
-    } catch {
-      return '#ERR';
-    }
-  }
+  const F = window.CraftWorksFormula;
+  const colName = F.colName;
+  const parseRef = F.parseRef;
+  const evalCell = F.evalCell;
 
   function formatVal(val, st) {
     if (typeof val !== 'number') return String(val == null ? '' : val);

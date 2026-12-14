@@ -1,0 +1,13 @@
+v1.8 — 2026-12-14
+- Security hardening: strict HTML sanitizer (cleanHtml) across all importers & EPUB viewer, Content-Security-Policy meta tag, zero inline scripts/handlers.
+- Embed isolation: postMessage restricted to same-origin + explicit ?host= allowlist; embedded mode never reads or writes localStorage.
+- Standalone vendored modules: CraftWorksImport (v1, zero CW. dependencies, bomb-safe unified ZIP reader), CraftWorksFormula (pure JS + #CYCLE guard), CraftWorksPresent (standalone fullscreen slide presenter).
+- Honest legacy binary notices (textOnly flag + inline banner + README split into Read with layout vs Text only).
+- Text highlight pins now record block/character anchors (anchor: { block, start, end }) alongside quote.
+- Added MIT LICENSE, build.json, package.json, and Node unit test suite (npm test).
+
+v1.7 — 2026-12-14
+- Inline Document Layer & Pin Callout System (zero popups), SynCraft card-scale proportional fit, PluginsCraft RTF engine integration.
+
+v1.0 — 2026-12-13
+- Initial CraftWorks 7-module offline office suite (Word, Spreadsheet, 16-format 2D/3D Graphs, Notepad, PowerPoint, Image Viewer, PDF/EPUB Viewer).

@@ -1,0 +1,10 @@
+{
+  "name": "craftworks",
+  "version": "1.8.0",
+  "private": true,
+  "description": "100% offline Microsoft Works / Office web suite and embeddable document plugin for the Craft Suite",
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test"
+  }
+}

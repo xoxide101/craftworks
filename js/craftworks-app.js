@@ -200,6 +200,11 @@
         try { activeCtrl = modFn(doc, host) || null; }
         catch (err) { toast('Module error: ' + err.message); console.error(err); }
       }
+      if (doc && doc.textOnly) {
+        const notice = mk('div', 'cw-textonly-notice', 'Only the text came out of this file. The original file is kept.');
+        notice.style.cssText = 'position:sticky;top:0;z-index:15;padding:6px 14px;background:#fef3c7;color:#92400e;border-bottom:1px solid #f59e0b;font:600 12px/1.4 inherit;text-align:center';
+        host.prepend(notice);
+      }
     }
     renderDocTabs();
     fitProportional();
@@ -375,20 +380,33 @@
       return;
     }
     if (window.CraftWorksImport && !low.endsWith('.json')) {
-      try {
-        const imported = await window.CraftWorksImport.importFile(file);
-        if (imported) {
-          state.docs.push(imported);
-          state.activeDocId = imported.id;
-          state.codeView = false;
-          saveAll(true);
-          openModule(imported.mod);
-          toast(`Preserved & opened "${name}" (${(imported.origExt || '').toUpperCase()})`);
-          return;
+      const res = await window.CraftWorksImport.read(file);
+      if (res) {
+        const mod = res.kind === 'doc' ? 'word' : res.kind === 'text' ? 'notepad' : res.kind;
+        const baseName = name.replace(/\.[^.]+$/, '');
+        const doc = Object.assign(defaultDoc(mod, baseName), {
+          html: res.html || undefined,
+          text: res.text || undefined,
+          cells: res.cells || undefined,
+          slides: res.slides || undefined,
+          rawSource: res.rawSource,
+          origExt: res.origExt,
+          origName: name,
+          textOnly: Boolean(res.textOnly),
+          warnings: res.warnings || [],
+        });
+        state.docs.push(doc);
+        state.activeDocId = doc.id;
+        state.codeView = false;
+        saveAll(true);
+        openModule(doc.mod);
+        if (doc.textOnly) {
+          toast('Only the text came out of this file. The original file is kept.');
+        } else if (doc.warnings && doc.warnings.length) {
+          toast('Notice: ' + doc.warnings[0]);
+        } else {
+          toast(`Opened "${name}" (${(doc.origExt || '').toUpperCase()})`);
         }
-      } catch (err) {
-        toast('Import error: ' + err.message);
-        console.error(err);
         return;
       }
     }
@@ -481,7 +499,7 @@
   document.getElementById('qatPrint').onclick = () => window.print();
   document.getElementById('cwThemeBtn').onclick = () => {
     const dark = document.documentElement.classList.toggle('dark');
-    try { localStorage.setItem(THEME_KEY, dark ? 'dark' : 'light'); } catch {}
+    if (!state.embed) { try { localStorage.setItem(THEME_KEY, dark ? 'dark' : 'light'); } catch {} }
   };
   document.getElementById('cwPluginSaveBtn').onclick = () => {
     saveAll(true);

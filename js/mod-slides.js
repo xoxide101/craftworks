@@ -92,42 +92,14 @@
     }
 
     function startPresent() {
-      const ov = document.getElementById('cwPresentOverlay');
-      if (!ov) return;
-      let pIdx = doc.activeSlide || 0;
-      const th = THEMES[doc.theme] || THEMES.office;
-
-      function drawPresent() {
-        ov.textContent = '';
-        const sl = doc.slides[pIdx];
-        const stage = mk('div', 'cw-slide-canvas');
-        stage.style.cssText = `width:min(1180px,96vw);background:${th.bg};color:${th.color};padding:56px 70px`;
-        const h = mk('div', 'cw-slide-title', sl.title || ''); h.style.fontSize = '2.7rem';
-        const s = mk('div', 'cw-slide-sub', sl.subtitle || ''); s.style.fontSize = '1.4rem';
-        const b = mk('div', 'cw-slide-body', sl.body || ''); b.style.fontSize = '1.25rem';
-        stage.append(h, s, b);
-
-        const nav = mk('div');
-        nav.style.cssText = 'display:flex;gap:10px;align-items:center;margin-top:16px;color:#fff';
-        const bPrev = mk('button', 'cw-qbtn', '← Prev'); bPrev.onclick = () => { if (pIdx > 0) { pIdx--; drawPresent(); } };
-        const bNext = mk('button', 'cw-qbtn', 'Next →'); bNext.onclick = () => { if (pIdx < doc.slides.length - 1) { pIdx++; drawPresent(); } };
-        const bExit = mk('button', 'cw-qbtn', '✕ Exit (Esc)'); bExit.onclick = stopPresent;
-        nav.append(bPrev, mk('span', null, `${pIdx + 1} / ${doc.slides.length}`), bNext, bExit);
-        ov.append(stage, nav);
-      }
-
-      const onKey = (e) => {
-        if (e.key === 'Escape') stopPresent();
-        else if (e.key === 'ArrowRight' || e.key === ' ') { if (pIdx < doc.slides.length - 1) { pIdx++; drawPresent(); } }
-        else if (e.key === 'ArrowLeft') { if (pIdx > 0) { pIdx--; drawPresent(); } }
-      };
-      function stopPresent() {
-        document.removeEventListener('keydown', onKey);
-        ov.style.display = 'none';
-      }
-      document.addEventListener('keydown', onKey);
-      ov.style.display = 'flex';
-      drawPresent();
+      if (!window.CraftWorksPresent) return;
+      window.CraftWorksPresent.open(doc.slides, {
+        start: doc.activeSlide || 0,
+        theme: doc.theme || 'office',
+        onClose: (finalIdx) => {
+          if (typeof finalIdx === 'number') { doc.activeSlide = finalIdx; draw(); }
+        },
+      });
     }
 
     function exportHtmlDeck() {

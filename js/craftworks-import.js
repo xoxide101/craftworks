@@ -1,18 +1,118 @@
-/* CraftWorks Universal Document Importer & Preservation Engine (js/craftworks-import.js)
-   100% offline, zero external dependencies. Faithfully imports & preserves:
-   - Microsoft OOXML: .docx (Word), .xlsx (Excel), .pptx (PowerPoint) via native DecompressionStream
-   - Legacy Microsoft: .wri (Windows Write), .doc / .wps (Word / MS Works binary text recovery)
-   - Rich Text: .rtf (full group/control/hex/Unicode RTF -> clean HTML + preserved raw RTF)
-   - Web & Plain Text: .html / .htm, .md (Markdown), .txt, .csv, .cw.json
-   Always preserves rawSource so users can toggle View as Page <-> View as Code anytime. */
-(function () {
+/* CraftWorks Standalone File Readers — v1 API (js/craftworks-import.js)
+   Zero dependencies, zero CW/app state, zero DOM mutations.
+   Safe to drop standalone into SynCraft (js/vendor/craftworks-import.js) or any Craft app.
+   Exports:
+     window.CraftWorksImport = { v: 1, read(file, opts), formats, unzip, cleanHtml, ... }
+   Zip bomb limits: max 2,000 entries, 50 MB per entry, 200 MB total unpacked. */
+(function (root) {
   'use strict';
-  const CW = window.CraftWorks;
+
+  const MAX_ZIP_ENTRIES = 2000;
+  const MAX_ENTRY_BYTES = 50 * 1024 * 1024;
+  const MAX_TOTAL_BYTES = 200 * 1024 * 1024;
 
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
-  /* --- 1. Pure-JS ZIP Reader (Stored=0 & Deflate=8 via DecompressionStream) --- */
-  async function unzip(buf) {
+  /* --- 1. Standalone HTML Sanitizer (allowlist-based, safe in browser & Node) --- */
+  const SAFE_TAGS = new Set([
+    'P', 'BR', 'HR', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6',
+    'UL', 'OL', 'LI', 'DL', 'DT', 'DD',
+    'TABLE', 'THEAD', 'TBODY', 'TFOOT', 'TR', 'TH', 'TD', 'CAPTION', 'COLGROUP', 'COL',
+    'A', 'IMG', 'SPAN', 'DIV', 'SECTION', 'ARTICLE', 'HEADER', 'FOOTER',
+    'B', 'STRONG', 'I', 'EM', 'U', 'S', 'DEL', 'INS', 'SUB', 'SUP',
+    'CODE', 'PRE', 'BLOCKQUOTE', 'MARK', 'FIGURE', 'FIGCAPTION', 'SMALL',
+  ]);
+  const DROP_WITH_CONTENT = new Set([
+    'SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'APPLET', 'FORM', 'INPUT',
+    'BUTTON', 'TEXTAREA', 'SELECT', 'META', 'LINK', 'BASE', 'SVG', 'MATH', 'TEMPLATE', 'NOSCRIPT',
+  ]);
+  const SAFE_URL = /^(?:https?:|mailto:|tel:|#|\/|\.\/|\.\.\/|blob:|data:image\/(?:png|jpe?g|gif|webp|bmp|avif);base64,)/i;
+
+  function cleanHtml(rawHtml) {
+    const input = String(rawHtml || '');
+    if (!input) return '';
+    if (typeof DOMParser === 'undefined') {
+      return input
+        .replace(/<(script|style|iframe|object|embed|form|svg|math|template|noscript)[\s\S]*?<\/\1>/gi, '')
+        .replace(/<(script|style|iframe|object|embed|link|meta|base|input|button)[^>]*>/gi, '')
+        .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+        .replace(/(href|src)\s*=\s*["']?\s*(?:javascript|vbscript|data:image\/svg\+xml|data:text\/html)[^"'\s>]*/gi, '$1="#"')
+        .replace(/style\s*=\s*(?:"[^"]*(?:url\s*\(|expression\s*\(|@import)[^"]*"|'[^']*(?:url\s*\(|expression\s*\(|@import)[^']*')/gi, '');
+    }
+    const doc = new DOMParser().parseFromString(input, 'text/html');
+    const walk = (parent) => {
+      for (const ch of [...parent.childNodes]) {
+        if (ch.nodeType === 8) { ch.remove(); continue; }
+        if (ch.nodeType !== 1) continue;
+        const tag = (ch.tagName || '').toUpperCase();
+        if (DROP_WITH_CONTENT.has(tag)) { ch.remove(); continue; }
+        if (!SAFE_TAGS.has(tag)) {
+          walk(ch);
+          while (ch.firstChild) parent.insertBefore(ch.firstChild, ch);
+          ch.remove();
+          continue;
+        }
+        for (const a of [...ch.attributes]) {
+          const name = a.name.toLowerCase();
+          const val = (a.value || '').trim();
+          if (name.startsWith('on') || name === 'srcdoc' || name === 'srcset') {
+            ch.removeAttribute(a.name);
+            continue;
+          }
+          if (name === 'href' || name === 'src') {
+            const norm = val.replace(/[\u0000-\u0020]+/g, '');
+            if (!norm || !SAFE_URL.test(norm)) ch.removeAttribute(a.name);
+          } else if (name === 'style') {
+            if (/url\s*\(|expression\s*\(|@import|behavior\s*:/i.test(val)) ch.removeAttribute(a.name);
+          } else if (!['colspan', 'rowspan', 'alt', 'title', 'align', 'class', 'id', 'data-pin'].includes(name)) {
+            ch.removeAttribute(a.name);
+          }
+        }
+        walk(ch);
+      }
+    };
+    walk(doc.body);
+    return doc.body.innerHTML;
+  }
+
+  function htmlToPlainText(html) {
+    return String(html || '')
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/(p|div|h[1-6]|li|tr)>/gi, '\n')
+      .replace(/<[^>]+>/g, '')
+      .replace(/&nbsp;/g, ' ')
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
+
+  /* --- 2. Unified Bomb-Safe Pure-JS ZIP Reader (Stored=0 & Deflate=8) --- */
+  async function inflateWithLimit(rawSlice, maxBytes) {
+    if (typeof DecompressionStream === 'undefined') throw new Error('Browser/runtime lacks DecompressionStream');
+    const ds = new DecompressionStream('deflate-raw');
+    const reader = new Blob([rawSlice]).stream().pipeThrough(ds).getReader();
+    const chunks = [];
+    let total = 0;
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        try { await reader.cancel(); } catch {}
+        throw new Error(`Zip entry exceeded ${Math.round(maxBytes / (1024 * 1024))} MB safety limit`);
+      }
+      chunks.push(value);
+    }
+    const out = new Uint8Array(total);
+    let off = 0;
+    for (const c of chunks) { out.set(c, off); off += c.byteLength; }
+    return out;
+  }
+
+  async function unzip(buf, pick) {
     const view = new DataView(buf);
     const bytes = new Uint8Array(buf);
     const dec = new TextDecoder('utf-8');
@@ -20,59 +120,77 @@
     for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65558); i--) {
       if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
     }
-    if (eocd < 0) throw new Error('Invalid ZIP/Office archive');
+    if (eocd < 0) throw new Error('Invalid ZIP archive');
     const count = view.getUint16(eocd + 10, true);
+    if (count > MAX_ZIP_ENTRIES) throw new Error(`ZIP has ${count} entries (limit is ${MAX_ZIP_ENTRIES})`);
+
     let ptr = view.getUint32(eocd + 16, true);
+    let totalUnpacked = 0;
+    const runningTotal = { bytes: 0 };
     const map = new Map();
+
     for (let i = 0; i < count; i++) {
-      if (view.getUint32(ptr, true) !== 0x02014b50) break;
+      if (ptr + 46 > bytes.length || view.getUint32(ptr, true) !== 0x02014b50) break;
       const method = view.getUint16(ptr + 10, true);
       const compSize = view.getUint32(ptr + 20, true);
+      const uncompSize = view.getUint32(ptr + 24, true);
       const nLen = view.getUint16(ptr + 28, true);
       const eLen = view.getUint16(ptr + 30, true);
       const cLen = view.getUint16(ptr + 32, true);
       const localOff = view.getUint32(ptr + 42, true);
       const name = dec.decode(bytes.subarray(ptr + 46, ptr + 46 + nLen));
       ptr += 46 + nLen + eLen + cLen;
+
       if (name.endsWith('/')) continue;
+      if (typeof pick === 'function' && !pick(name)) continue;
+      if (uncompSize > MAX_ENTRY_BYTES) throw new Error(`Entry "${name}" exceeds 50 MB limit`);
+      totalUnpacked += uncompSize;
+      if (totalUnpacked > MAX_TOTAL_BYTES) throw new Error('ZIP unpacked size exceeds 200 MB safety limit');
+
+      if (localOff + 30 > bytes.length) continue;
       const ln = view.getUint16(localOff + 26, true);
       const le = view.getUint16(localOff + 28, true);
       const start = localOff + 30 + ln + le;
-      const slice = bytes.subarray(start, start + compSize);
+      const slice = bytes.subarray(start, Math.min(bytes.length, start + compSize));
+
+      let cachedBytes = null;
       map.set(name, {
-        async text() {
-          if (method === 0) return dec.decode(slice);
-          if (method === 8) {
-            const ds = new DecompressionStream('deflate-raw');
-            const ab = await new Response(new Blob([slice]).stream().pipeThrough(ds)).arrayBuffer();
-            return dec.decode(new Uint8Array(ab));
+        name,
+        uncompSize,
+        async bytes() {
+          if (cachedBytes) return cachedBytes;
+          if (method === 0) {
+            if (slice.byteLength > MAX_ENTRY_BYTES) throw new Error(`Entry "${name}" exceeds 50 MB limit`);
+            cachedBytes = slice;
+          } else if (method === 8) {
+            const rem = Math.min(MAX_ENTRY_BYTES, MAX_TOTAL_BYTES - runningTotal.bytes);
+            cachedBytes = await inflateWithLimit(slice, rem);
+          } else {
+            throw new Error('Unsupported ZIP compression method: ' + method);
           }
-          throw new Error('Unsupported compression: ' + method);
+          runningTotal.bytes += cachedBytes.byteLength;
+          return cachedBytes;
         },
+        async text() { return dec.decode(await this.bytes()); },
       });
     }
     return map;
   }
 
-  /* --- 2. RTF -> Clean Formatted HTML Converter --- */
+  /* --- 3. RTF -> Clean HTML --- */
   function rtfToHtml(rtf) {
+    if (typeof root !== 'undefined' && root.CraftDocs && typeof root.CraftDocs.rtfToHtml === 'function') {
+      return cleanHtml(root.CraftDocs.rtfToHtml(rtf));
+    }
     const src = String(rtf || '');
     const skipGroups = new Set(['fonttbl', 'colortbl', 'stylesheet', 'info', 'pict', 'object', 'header', 'footer', 'headerl', 'headerr', 'footerl', 'footerr', 'listtable', 'listoverridetable', 'revtbl', 'rsidtbl', 'mmathPr', 'themedata', 'colorschememapping', 'latentstyles', 'datastore']);
     const stack = [{ b: false, i: false, u: false, skip: false }];
-    let cur = stack[0];
-    let out = '';
-    let para = '';
-
+    let cur = stack[0], out = '', para = '';
     const flushPara = () => {
-      const cleaned = para
-        .replace(/<\/strong><strong>/g, '')
-        .replace(/<\/em><em>/g, '')
-        .replace(/<\/u><u>/g, '')
-        .trim();
+      const cleaned = para.replace(/<\/strong><strong>/g, '').replace(/<\/em><em>/g, '').replace(/<\/u><u>/g, '').trim();
       out += cleaned ? `<p>${cleaned}</p>` : '<p>&nbsp;</p>';
       para = '';
     };
-
     const wrapRun = (txt) => {
       let s = esc(txt);
       if (cur.b) s = `<strong>${s}</strong>`;
@@ -80,55 +198,38 @@
       if (cur.u) s = `<u>${s}</u>`;
       return s;
     };
-
     let i = 0;
     while (i < src.length) {
       const ch = src[i];
       if (ch === '{') {
-        const next = Object.assign({}, cur);
-        stack.push(next);
-        cur = next;
-        // Check for ignorable destination {\*\...}
+        const next = Object.assign({}, cur); stack.push(next); cur = next;
         if (src[i + 1] === '\\' && src[i + 2] === '*') { cur.skip = true; i += 3; continue; }
         i++;
       } else if (ch === '}') {
         if (stack.length > 1) stack.pop();
-        cur = stack[stack.length - 1];
-        i++;
+        cur = stack[stack.length - 1]; i++;
       } else if (ch === '\\') {
-        i++;
-        if (i >= src.length) break;
+        i++; if (i >= src.length) break;
         const c2 = src[i];
-        if (c2 === '\\' || c2 === '{' || c2 === '}') {
-          if (!cur.skip) para += wrapRun(c2);
-          i++;
-        } else if (c2 === "'") {
-          const hex = src.slice(i + 1, i + 3);
-          const code = parseInt(hex, 16);
+        if (c2 === '\\' || c2 === '{' || c2 === '}') { if (!cur.skip) para += wrapRun(c2); i++; }
+        else if (c2 === "'") {
+          const code = parseInt(src.slice(i + 1, i + 3), 16);
           if (!cur.skip && !Number.isNaN(code)) {
-            // Windows-1252 common punctuation map
-            const cp1252 = { 0x85: '…', 0x91: '‘', 0x92: '’', 0x93: '“', 0x94: '”', 0x95: '•', 0x96: '–', 0x97: '—', 0xA0: ' ' };
-            para += wrapRun(cp1252[code] || String.fromCharCode(code));
+            const cp = { 0x85: '…', 0x91: '‘', 0x92: '’', 0x93: '“', 0x94: '”', 0x95: '•', 0x96: '–', 0x97: '—', 0xA0: ' ' };
+            para += wrapRun(cp[code] || String.fromCharCode(code));
           }
           i += 3;
-        } else if (c2 === '~') {
-          if (!cur.skip) para += '&nbsp;';
-          i++;
-        } else if (c2 === '\r' || c2 === '\n') {
-          if (!cur.skip) flushPara();
-          i++;
-        } else if (/[a-zA-Z]/.test(c2)) {
-          let word = '';
+        } else if (c2 === '~') { if (!cur.skip) para += '&nbsp;'; i++; }
+        else if (c2 === '\r' || c2 === '\n') { if (!cur.skip) flushPara(); i++; }
+        else if (/[a-zA-Z]/.test(c2)) {
+          let word = '', numStr = '';
           while (i < src.length && /[a-zA-Z]/.test(src[i])) word += src[i++];
-          let numStr = '';
           if (src[i] === '-') numStr += src[i++];
           while (i < src.length && /[0-9]/.test(src[i])) numStr += src[i++];
           if (src[i] === ' ') i++;
           const num = numStr !== '' ? Number(numStr) : null;
-
           if (skipGroups.has(word)) { cur.skip = true; continue; }
           if (cur.skip) continue;
-
           if (word === 'par') flushPara();
           else if (word === 'line') para += '<br>';
           else if (word === 'tab') para += '&emsp;';
@@ -138,38 +239,29 @@
           else if (word === 'ulnone') cur.u = false;
           else if (word === 'plain') { cur.b = false; cur.i = false; cur.u = false; }
           else if (word === 'u' && num != null) {
-            const code = num < 0 ? num + 65536 : num;
-            para += wrapRun(String.fromCharCode(code));
+            para += wrapRun(String.fromCharCode(num < 0 ? num + 65536 : num));
             if (src[i] === '?') i++;
           }
-        } else {
-          i++;
-        }
-      } else if (ch === '\r' || ch === '\n') {
-        i++;
-      } else {
-        if (!cur.skip) para += wrapRun(ch);
-        i++;
-      }
+        } else i++;
+      } else if (ch === '\r' || ch === '\n') i++;
+      else { if (!cur.skip) para += wrapRun(ch); i++; }
     }
     if (para.trim()) flushPara();
-    return out || '<p>(Empty RTF document)</p>';
+    return cleanHtml(out || '<p>(Empty RTF)</p>');
   }
 
-  /* --- 3. Windows Write (.wri) Binary Parser --- */
+  /* --- 4. Windows Write (.wri) & Legacy Binary Recovery (.doc/.wps/.wpd/.xls/.ppt) --- */
   function parseWri(buf) {
     const view = new DataView(buf);
     const bytes = new Uint8Array(buf);
     if (bytes.length > 128) {
       const ident = view.getUint16(0, true);
       if (ident === 0xBE31 || ident === 0xBE32) {
-        // Classic Windows Write header: text starts at byte 0x80 (128), ends at fcMac (uint32 at offset 0x0E)
         const fcMac = Math.min(bytes.length, view.getUint32(0x0E, true));
         if (fcMac > 128) {
-          const textSlice = bytes.subarray(128, fcMac);
           let raw = '';
-          for (let i = 0; i < textSlice.length; i++) {
-            const b = textSlice[i];
+          for (let i = 128; i < fcMac; i++) {
+            const b = bytes[i];
             if (b === 0x0D) raw += '\n';
             else if (b === 0x0A) continue;
             else if (b === 0x09 || b >= 0x20) raw += String.fromCharCode(b);
@@ -181,294 +273,280 @@
     return extractLegacyBinaryText(buf);
   }
 
-  /* --- 4. Legacy .doc / .wps Binary Text Recovery --- */
   function extractLegacyBinaryText(buf) {
     const bytes = new Uint8Array(buf);
-    // Try UTF-16LE runs (Word 97-2003) and ASCII/Latin-1 runs
-    const utf16Runs = [];
-    let cur16 = '';
+    const u16 = [], asc = [];
+    let c16 = '', cA = '';
     for (let i = 0; i + 1 < bytes.length; i += 2) {
       const code = bytes[i] | (bytes[i + 1] << 8);
       if (code === 0x0D || code === 0x0A || code === 0x09 || (code >= 0x20 && code <= 0x7E) || (code >= 0xA0 && code <= 0x024F)) {
-        cur16 += code === 0x0D ? '\n' : String.fromCharCode(code);
-      } else {
-        if (cur16.trim().length >= 16) utf16Runs.push(cur16.trim());
-        cur16 = '';
-      }
+        c16 += code === 0x0D ? '\n' : String.fromCharCode(code);
+      } else { if (c16.trim().length >= 16) u16.push(c16.trim()); c16 = ''; }
     }
-    if (cur16.trim().length >= 16) utf16Runs.push(cur16.trim());
-
-    const asciiRuns = [];
-    let curA = '';
+    if (c16.trim().length >= 16) u16.push(c16.trim());
     for (let i = 0; i < bytes.length; i++) {
       const b = bytes[i];
       if (b === 0x0D || b === 0x0A || b === 0x09 || (b >= 0x20 && b <= 0x7E)) {
-        curA += b === 0x0D ? '\n' : String.fromCharCode(b);
+        cA += b === 0x0D ? '\n' : String.fromCharCode(b);
       } else {
-        if (curA.trim().length >= 16 && !/^(Root Entry|WordDocument|1Table|0Table|SummaryInformation|Microsoft|Normal\.dot)/i.test(curA.trim())) {
-          asciiRuns.push(curA.trim());
-        }
-        curA = '';
+        if (cA.trim().length >= 16 && !/^(Root Entry|WordDocument|1Table|0Table|SummaryInformation|Microsoft|Normal\.dot)/i.test(cA.trim())) asc.push(cA.trim());
+        cA = '';
       }
     }
-    if (curA.trim().length >= 16) asciiRuns.push(curA.trim());
-
-    const t16 = utf16Runs.join('\n\n');
-    const tA = asciiRuns.join('\n\n');
-    return (t16.length >= tA.length * 0.6 && t16.length > 20) ? t16 : (tA || t16 || '(No readable text found in binary file)');
+    if (cA.trim().length >= 16) asc.push(cA.trim());
+    const t16 = u16.join('\n\n'), tA = asc.join('\n\n');
+    return (t16.length >= tA.length * 0.6 && t16.length > 20) ? t16 : (tA || t16 || '');
   }
 
-  /* --- 5. Microsoft OOXML (.docx, .xlsx, .pptx) --- */
-  async function parseDocx(buf) {
-    const files = await unzip(buf);
-    const entry = files.get('word/document.xml');
-    if (!entry) throw new Error('word/document.xml not found in .docx');
-    const xmlStr = await entry.text();
-    const xml = new DOMParser().parseFromString(xmlStr, 'application/xml');
-    const body = xml.getElementsByTagNameNS('*', 'body')[0] || xml.documentElement;
-    let html = '';
-
-    const renderP = (p) => {
-      let styleVal = '';
-      const pStyle = p.getElementsByTagNameNS('*', 'pStyle')[0];
-      if (pStyle) styleVal = (pStyle.getAttribute('w:val') || pStyle.getAttribute('val') || '').toLowerCase();
-      let inner = '';
-      const runs = p.getElementsByTagNameNS('*', 'r');
-      for (const r of runs) {
-        const rPr = r.getElementsByTagNameNS('*', 'rPr')[0];
-        const isB = rPr && rPr.getElementsByTagNameNS('*', 'b').length > 0;
-        const isI = rPr && rPr.getElementsByTagNameNS('*', 'i').length > 0;
-        const isU = rPr && rPr.getElementsByTagNameNS('*', 'u').length > 0;
-        let t = '';
-        for (const ch of r.childNodes) {
-          const ln = ch.localName || ch.nodeName;
-          if (ln === 't') t += esc(ch.textContent || '');
-          else if (ln === 'br') t += '<br>';
-          else if (ln === 'tab') t += '&emsp;';
-        }
-        if (!t) continue;
-        if (isB) t = `<strong>${t}</strong>`;
-        if (isI) t = `<em>${t}</em>`;
-        if (isU) t = `<u>${t}</u>`;
-        inner += t;
-      }
-      if (!inner.trim()) return '<p>&nbsp;</p>';
-      if (styleVal.includes('heading1') || styleVal === 'title') return `<h1>${inner}</h1>`;
-      if (styleVal.includes('heading2') || styleVal === 'subtitle') return `<h2>${inner}</h2>`;
-      if (styleVal.includes('heading3')) return `<h3>${inner}</h3>`;
-      return `<p>${inner}</p>`;
-    };
-
-    for (const node of body.childNodes) {
-      const ln = node.localName || node.nodeName;
-      if (ln === 'p') {
-        html += renderP(node);
-      } else if (ln === 'tbl') {
-        html += '<table>';
-        const rows = node.getElementsByTagNameNS('*', 'tr');
-        for (const tr of rows) {
-          html += '<tr>';
-          const cells = tr.getElementsByTagNameNS('*', 'tc');
-          for (const tc of cells) {
-            let cellHtml = '';
-            for (const p of tc.getElementsByTagNameNS('*', 'p')) cellHtml += renderP(p);
-            html += `<td>${cellHtml}</td>`;
-          }
-          html += '</tr>';
-        }
-        html += '</table>';
-      }
+  /* --- 5. XML Helper (works in browser DOMParser AND string-based fallback in Node!) --- */
+  function extractXmlTagText(xmlStr, tagName) {
+    const out = [];
+    const rx = new RegExp(`<(?:[a-z0-9_-]+:)?${tagName}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/(?:[a-z0-9_-]+:)?${tagName}>`, 'gi');
+    let m;
+    while ((m = rx.exec(xmlStr))) {
+      const inner = m[1].replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').trim();
+      if (inner) out.push(inner);
     }
-    return { html: html || '<p>(Empty DOCX)</p>', rawSource: xmlStr };
+    return out;
+  }
+
+  async function parseDocx(buf) {
+    const files = await unzip(buf, (n) => n === 'word/document.xml' || n.startsWith('word/media/'));
+    if (!files.has('word/document.xml')) throw new Error('word/document.xml not found');
+    const xmlStr = await files.get('word/document.xml').text();
+    let html = '';
+    if (typeof DOMParser !== 'undefined') {
+      const xml = new DOMParser().parseFromString(xmlStr, 'application/xml');
+      const body = xml.getElementsByTagNameNS('*', 'body')[0] || xml.documentElement;
+      const renderP = (p) => {
+        const pStyle = p.getElementsByTagNameNS('*', 'pStyle')[0];
+        const st = pStyle ? (pStyle.getAttribute('w:val') || pStyle.getAttribute('val') || '').toLowerCase() : '';
+        let inner = '';
+        for (const r of p.getElementsByTagNameNS('*', 'r')) {
+          const rPr = r.getElementsByTagNameNS('*', 'rPr')[0];
+          const b = rPr && rPr.getElementsByTagNameNS('*', 'b').length > 0;
+          const it = rPr && rPr.getElementsByTagNameNS('*', 'i').length > 0;
+          const u = rPr && rPr.getElementsByTagNameNS('*', 'u').length > 0;
+          let t = '';
+          for (const ch of r.childNodes) {
+            const ln = ch.localName || ch.nodeName;
+            if (ln === 't') t += esc(ch.textContent || '');
+            else if (ln === 'br') t += '<br>';
+            else if (ln === 'tab') t += '&emsp;';
+          }
+          if (!t) continue;
+          if (b) t = `<strong>${t}</strong>`;
+          if (it) t = `<em>${t}</em>`;
+          if (u) t = `<u>${t}</u>`;
+          inner += t;
+        }
+        if (!inner.trim()) return '<p>&nbsp;</p>';
+        if (st.includes('heading1') || st === 'title') return `<h1>${inner}</h1>`;
+        if (st.includes('heading2') || st === 'subtitle') return `<h2>${inner}</h2>`;
+        if (st.includes('heading3')) return `<h3>${inner}</h3>`;
+        return `<p>${inner}</p>`;
+      };
+      for (const node of body.childNodes) {
+        const ln = node.localName || node.nodeName;
+        if (ln === 'p') html += renderP(node);
+        else if (ln === 'tbl') {
+          html += '<table>';
+          for (const tr of node.getElementsByTagNameNS('*', 'tr')) {
+            html += '<tr>';
+            for (const tc of tr.getElementsByTagNameNS('*', 'tc')) {
+              let ch = '';
+              for (const p of tc.getElementsByTagNameNS('*', 'p')) ch += renderP(p);
+              html += `<td>${ch}</td>`;
+            }
+            html += '</tr>';
+          }
+          html += '</table>';
+        }
+      }
+    } else {
+      html = extractXmlTagText(xmlStr, 'p').map((t) => `<p>${esc(t)}</p>`).join('');
+    }
+    return { html: cleanHtml(html || '<p>(Empty DOCX)</p>'), rawSource: xmlStr };
   }
 
   async function parseXlsx(buf) {
-    const files = await unzip(buf);
+    const files = await unzip(buf, (n) => n === 'xl/sharedStrings.xml' || /^xl\/worksheets\/sheet\d+\.xml$/i.test(n));
     const shared = [];
     if (files.has('xl/sharedStrings.xml')) {
-      const ssXml = new DOMParser().parseFromString(await files.get('xl/sharedStrings.xml').text(), 'application/xml');
-      for (const si of ssXml.getElementsByTagNameNS('*', 'si')) {
-        shared.push(si.textContent || '');
+      const ssStr = await files.get('xl/sharedStrings.xml').text();
+      if (typeof DOMParser !== 'undefined') {
+        const xml = new DOMParser().parseFromString(ssStr, 'application/xml');
+        for (const si of xml.getElementsByTagNameNS('*', 'si')) shared.push(si.textContent || '');
+      } else {
+        shared.push(...extractXmlTagText(ssStr, 'si'));
       }
     }
     let sheetKey = 'xl/worksheets/sheet1.xml';
     if (!files.has(sheetKey)) {
-      for (const k of files.keys()) if (k.startsWith('xl/worksheets/sheet') && k.endsWith('.xml')) { sheetKey = k; break; }
+      for (const k of files.keys()) if (k.startsWith('xl/worksheets/sheet')) { sheetKey = k; break; }
     }
-    if (!files.has(sheetKey)) throw new Error('No worksheet found in .xlsx');
+    if (!files.has(sheetKey)) throw new Error('No worksheet in .xlsx');
     const xmlStr = await files.get(sheetKey).text();
-    const xml = new DOMParser().parseFromString(xmlStr, 'application/xml');
     const cells = {};
-    for (const c of xml.getElementsByTagNameNS('*', 'c')) {
-      const ref = c.getAttribute('r');
-      const t = c.getAttribute('t');
-      const fEl = c.getElementsByTagNameNS('*', 'f')[0];
-      const vEl = c.getElementsByTagNameNS('*', 'v')[0];
-      const isEl = c.getElementsByTagNameNS('*', 'is')[0];
-      if (!ref) continue;
-      if (fEl && fEl.textContent) cells[ref] = '=' + fEl.textContent;
-      else if (t === 's' && vEl) cells[ref] = shared[Number(vEl.textContent)] ?? '';
-      else if (t === 'inlineStr' && isEl) cells[ref] = isEl.textContent || '';
-      else if (vEl) cells[ref] = vEl.textContent || '';
+    if (typeof DOMParser !== 'undefined') {
+      const xml = new DOMParser().parseFromString(xmlStr, 'application/xml');
+      for (const c of xml.getElementsByTagNameNS('*', 'c')) {
+        const ref = c.getAttribute('r'), t = c.getAttribute('t');
+        const fEl = c.getElementsByTagNameNS('*', 'f')[0];
+        const vEl = c.getElementsByTagNameNS('*', 'v')[0];
+        const isEl = c.getElementsByTagNameNS('*', 'is')[0];
+        if (!ref) continue;
+        if (fEl && fEl.textContent) cells[ref] = '=' + fEl.textContent;
+        else if (t === 's' && vEl) cells[ref] = shared[Number(vEl.textContent)] ?? '';
+        else if (t === 'inlineStr' && isEl) cells[ref] = isEl.textContent || '';
+        else if (vEl) cells[ref] = vEl.textContent || '';
+      }
+    } else {
+      const rx = /<c\s+[^>]*r="([A-Z]+\d+)"([^>]*)>([\s\S]*?)<\/c>/gi;
+      let m;
+      while ((m = rx.exec(xmlStr))) {
+        const ref = m[1], attrs = m[2], body = m[3];
+        const t = /t="([^"]+)"/.exec(attrs)?.[1] || '';
+        const f = /<f[^>]*>([\s\S]*?)<\/f>/.exec(body)?.[1];
+        const v = /<v[^>]*>([\s\S]*?)<\/v>/.exec(body)?.[1];
+        if (f) cells[ref] = '=' + f;
+        else if (t === 's' && v != null) cells[ref] = shared[Number(v)] ?? '';
+        else if (v != null) cells[ref] = v;
+      }
     }
     return { cells, rawSource: xmlStr };
   }
 
   async function parsePptx(buf) {
-    const files = await unzip(buf);
-    const slideKeys = [...files.keys()]
-      .filter((k) => /^ppt\/slides\/slide\d+\.xml$/i.test(k))
-      .sort((a, b) => Number(a.match(/\d+/)[0]) - Number(b.match(/\d+/)[0]));
-    const slides = [];
-    const rawParts = [];
-    for (const k of slideKeys) {
+    const files = await unzip(buf, (n) => /^ppt\/slides\/slide\d+\.xml$/i.test(n));
+    const keys = [...files.keys()].sort((a, b) => Number(a.match(/\d+/)[0]) - Number(b.match(/\d+/)[0]));
+    const slides = [], rawParts = [];
+    for (const k of keys) {
       const xmlStr = await files.get(k).text();
       rawParts.push(`<!-- ${k} -->\n` + xmlStr);
-      const xml = new DOMParser().parseFromString(xmlStr, 'application/xml');
-      const paras = [];
-      for (const p of xml.getElementsByTagNameNS('*', 'p')) {
-        const txt = (p.textContent || '').trim();
-        if (txt) paras.push(txt);
-      }
+      let paras = typeof DOMParser !== 'undefined'
+        ? [...new DOMParser().parseFromString(xmlStr, 'application/xml').getElementsByTagNameNS('*', 'p')].map((p) => (p.textContent || '').trim()).filter(Boolean)
+        : extractXmlTagText(xmlStr, 'p');
+      if (!paras.length) paras = extractXmlTagText(xmlStr, 't');
+      const title = paras[0] || `Slide ${slides.length + 1}`;
+      const sub = paras.length > 2 ? paras[1] : '';
+      const bodyLines = paras.slice(paras.length > 2 ? 2 : 1);
       slides.push({
-        title: paras[0] || `Slide ${slides.length + 1}`,
-        subtitle: paras.length > 2 ? paras[1] : '',
-        body: paras.slice(paras.length > 2 ? 2 : 1).map((x) => '• ' + x).join('\n'),
+        title,
+        subtitle: sub,
+        body: bodyLines.map((x) => '• ' + x).join('\n'),
+        html: cleanHtml(`<h1>${esc(title)}</h1>${sub ? `<h2>${esc(sub)}</h2>` : ''}${bodyLines.length ? `<ul>${bodyLines.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}`),
         notes: '',
       });
     }
-    return { slides: slides.length ? slides : [{ title: 'Empty PPTX', subtitle: '', body: '', notes: '' }], rawSource: rawParts.join('\n\n') };
+    return { slides: slides.length ? slides : [{ title: 'Empty PPTX', subtitle: '', body: '', html: '', notes: '' }], rawSource: rawParts.join('\n\n') };
   }
 
-  /* --- 5b. OpenDocument (.odt/.ott/.sxw, .ods/.ots/.sxc, .odp/.otp/.sxi + Flat .fodt/.fods/.fodp) --- */
   function parseOdfTextXml(xmlStr) {
-    const xml = new DOMParser().parseFromString(xmlStr, 'application/xml');
     let html = '';
-    for (const node of xml.getElementsByTagNameNS('*', 'p')) {
-      const t = (node.textContent || '').trim();
-      html += t ? `<p>${esc(t)}</p>` : '<p>&nbsp;</p>';
+    if (typeof DOMParser !== 'undefined') {
+      const xml = new DOMParser().parseFromString(xmlStr, 'application/xml');
+      const body = xml.getElementsByTagNameNS('*', 'text')[0] || xml.documentElement;
+      for (const node of body.childNodes) {
+        const ln = node.localName || node.nodeName;
+        const txt = (node.textContent || '').trim();
+        if (ln === 'h' && txt) html += `<h2>${esc(txt)}</h2>`;
+        else if (ln === 'p') html += txt ? `<p>${esc(txt)}</p>` : '<p>&nbsp;</p>';
+      }
+    } else {
+      const hs = extractXmlTagText(xmlStr, 'h').map((t) => `<h2>${esc(t)}</h2>`);
+      const ps = extractXmlTagText(xmlStr, 'p').map((t) => `<p>${esc(t)}</p>`);
+      html = hs.concat(ps).join('');
     }
-    return { html: html || '<p>(Empty OpenDocument)</p>', rawSource: xmlStr };
+    return { html: cleanHtml(html || '<p>(Empty OpenDocument)</p>'), rawSource: xmlStr };
   }
 
   function parseOdfSheetXml(xmlStr) {
-    const xml = new DOMParser().parseFromString(xmlStr, 'application/xml');
     const cells = {};
-    const table = xml.getElementsByTagNameNS('*', 'table')[0];
-    if (table) {
-      let r = 0;
-      for (const tr of table.getElementsByTagNameNS('*', 'table-row')) {
-        let c = 0;
-        for (const tc of tr.getElementsByTagNameNS('*', 'table-cell')) {
-          const rep = Math.min(26, Number(tc.getAttribute('table:number-columns-repeated') || tc.getAttribute('number-columns-repeated') || 1));
-          const val = (tc.getAttribute('office:value') || tc.textContent || '').trim();
-          if (val !== '') {
-            const col = String.fromCharCode(65 + (c % 26));
-            cells[col + (r + 1)] = val;
+    if (typeof DOMParser !== 'undefined') {
+      const xml = new DOMParser().parseFromString(xmlStr, 'application/xml');
+      const table = xml.getElementsByTagNameNS('*', 'table')[0];
+      if (table) {
+        let r = 0;
+        for (const tr of table.getElementsByTagNameNS('*', 'table-row')) {
+          let c = 0;
+          for (const tc of tr.getElementsByTagNameNS('*', 'table-cell')) {
+            const rep = Math.min(26, Number(tc.getAttribute('table:number-columns-repeated') || tc.getAttribute('number-columns-repeated') || 1));
+            const val = (tc.getAttribute('office:value') || tc.textContent || '').trim();
+            if (val !== '') cells[String.fromCharCode(65 + (c % 26)) + (r + 1)] = val;
+            c += rep; if (c >= 26) break;
           }
+          r++; if (r >= 200) break;
+        }
+      }
+    } else {
+      const rowRx = /<table:table-row[^>]*>([\s\S]*?)<\/table:table-row>/gi;
+      let rm, r = 0;
+      while ((rm = rowRx.exec(xmlStr)) && r < 200) {
+        const cellRx = /<table:table-cell([^>]*)>([\s\S]*?)<\/table:table-cell>/gi;
+        let cm, c = 0;
+        while ((cm = cellRx.exec(rm[1])) && c < 26) {
+          const rep = Math.min(26, Number(/number-columns-repeated="(\d+)"/.exec(cm[1])?.[1] || 1));
+          const val = (/office:value="([^"]+)"/.exec(cm[1])?.[1] || cm[2].replace(/<[^>]+>/g, '')).trim();
+          if (val !== '') cells[String.fromCharCode(65 + c) + (r + 1)] = val;
           c += rep;
-          if (c >= 26) break;
         }
         r++;
-        if (r >= 200) break;
       }
     }
     return { cells, rawSource: xmlStr };
   }
 
   function parseOdfPresXml(xmlStr) {
-    const xml = new DOMParser().parseFromString(xmlStr, 'application/xml');
     const slides = [];
-    for (const pg of xml.getElementsByTagNameNS('*', 'page')) {
-      const paras = [];
-      for (const p of pg.getElementsByTagNameNS('*', 'p')) {
-        const t = (p.textContent || '').trim();
-        if (t) paras.push(t);
+    if (typeof DOMParser !== 'undefined') {
+      const xml = new DOMParser().parseFromString(xmlStr, 'application/xml');
+      for (const pg of xml.getElementsByTagNameNS('*', 'page')) {
+        const paras = [...pg.getElementsByTagNameNS('*', 'p')].map((p) => (p.textContent || '').trim()).filter(Boolean);
+        const title = paras[0] || `Slide ${slides.length + 1}`;
+        const bodyLines = paras.slice(1);
+        slides.push({ title, subtitle: '', body: bodyLines.map((x) => '• ' + x).join('\n'), html: cleanHtml(`<h1>${esc(title)}</h1>${bodyLines.map((x) => `<p>${esc(x)}</p>`).join('')}`), notes: '' });
       }
-      slides.push({
-        title: paras[0] || `Slide ${slides.length + 1}`,
-        subtitle: paras.length > 2 ? paras[1] : '',
-        body: paras.slice(paras.length > 2 ? 2 : 1).map((x) => '• ' + x).join('\n'),
-        notes: '',
-      });
+    } else {
+      const paras = extractXmlTagText(xmlStr, 'p');
+      if (paras.length) slides.push({ title: paras[0], subtitle: '', body: paras.slice(1).join('\n'), html: cleanHtml(paras.map((x) => `<p>${esc(x)}</p>`).join('')), notes: '' });
     }
-    return { slides: slides.length ? slides : [{ title: 'Empty Presentation', subtitle: '', body: '', notes: '' }], rawSource: xmlStr };
+    return { slides: slides.length ? slides : [{ title: 'Empty Presentation', subtitle: '', body: '', html: '', notes: '' }], rawSource: xmlStr };
   }
 
-  async function parseOdt(buf) {
-    const files = await unzip(buf);
-    if (!files.has('content.xml')) throw new Error('content.xml not found in archive');
-    return parseOdfTextXml(await files.get('content.xml').text());
-  }
-
-  async function parseOds(buf) {
-    const files = await unzip(buf);
-    if (!files.has('content.xml')) throw new Error('content.xml not found in archive');
-    return parseOdfSheetXml(await files.get('content.xml').text());
-  }
-
-  async function parseOdp(buf) {
-    const files = await unzip(buf);
-    if (!files.has('content.xml')) throw new Error('content.xml not found in archive');
-    return parseOdfPresXml(await files.get('content.xml').text());
-  }
-
-  /* --- 5c. Interchange Formats: SYLK (.slk/.sylk), DIF (.dif), MHTML (.mht/.mhtml), AbiWord/FB2 XML --- */
-  function parseSylk(text) {
-    const cells = {};
-    let curR = 1, curC = 1;
-    String(text || '').split(/\r?\n/).forEach((line) => {
-      if (!line.startsWith('C;')) return;
-      const parts = line.split(';');
-      let val = null;
-      parts.forEach((p) => {
-        if (p.startsWith('Y')) curR = Number(p.slice(1)) || curR;
-        else if (p.startsWith('X')) curC = Number(p.slice(1)) || curC;
-        else if (p.startsWith('K')) val = p.slice(1).replace(/^"|"$/g, '');
-      });
-      if (val !== null && curC >= 1 && curC <= 26 && curR >= 1 && curR <= 200) {
-        cells[String.fromCharCode(64 + curC) + curR] = val;
+  async function parseEpubToHtml(buf) {
+    const files = await unzip(buf, (n) => n === 'META-INF/container.xml' || /\.(opf|x?html?|ncx)$/i.test(n));
+    let opfPath = '';
+    if (files.has('META-INF/container.xml')) {
+      const cXml = await files.get('META-INF/container.xml').text();
+      opfPath = /full-path="([^"]+)"/i.exec(cXml)?.[1] || '';
+    }
+    if (!opfPath) for (const k of files.keys()) if (k.endsWith('.opf')) { opfPath = k; break; }
+    let htmlParts = [], rawParts = [];
+    if (opfPath && files.has(opfPath)) {
+      const opfDir = opfPath.includes('/') ? opfPath.slice(0, opfPath.lastIndexOf('/') + 1) : '';
+      const opf = await files.get(opfPath).text();
+      rawParts.push(opf);
+      const itemMap = new Map();
+      const imRx = /<item\s+[^>]*>/gi;
+      let m;
+      while ((m = imRx.exec(opf))) {
+        const id = /id="([^"]+)"/.exec(m[0])?.[1];
+        const href = /href="([^"]+)"/.exec(m[0])?.[1];
+        if (id && href) itemMap.set(id, opfDir + href);
       }
-    });
-    return cells;
-  }
-
-  function parseDif(text) {
-    const cells = {};
-    const lines = String(text || '').split(/\r?\n/);
-    let inData = false, r = 0, c = 0;
-    for (let i = 0; i < lines.length; i++) {
-      const ln = lines[i].trim();
-      if (ln === 'DATA') { inData = true; i += 2; continue; }
-      if (!inData) continue;
-      if (ln === '-1,0') {
-        const next = (lines[++i] || '').trim();
-        if (next === 'BOT') { r++; c = 0; }
-        else if (next === 'EOD') break;
-      } else if (/^[01],/.test(ln)) {
-        const [t, num] = ln.split(',');
-        const strVal = (lines[++i] || '').trim().replace(/^"|"$/g, '');
-        const val = t === '0' ? (num || '').trim() : strVal;
-        if (r >= 1 && c < 26 && val !== '' && val !== 'V') {
-          cells[String.fromCharCode(65 + c) + r] = val;
+      const spRx = /<itemref\s+[^>]*idref="([^"]+)"/gi;
+      let sm;
+      while ((sm = spRx.exec(opf))) {
+        const path = itemMap.get(sm[1]);
+        if (path && files.has(path)) {
+          const chHtml = await files.get(path).text();
+          const b = /<body[^>]*>([\s\S]*?)<\/body>/i.exec(chHtml);
+          htmlParts.push(cleanHtml(b ? b[1] : chHtml));
         }
-        c++;
       }
     }
-    return cells;
-  }
-
-  function parseMhtml(raw) {
-    const m = /<body[^>]*>([\s\S]*?)<\/body>/i.exec(raw);
-    const html = (m ? m[1] : raw).replace(/=\r?\n/g, '').replace(/=([0-9A-F]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)));
-    return html;
-  }
-
-  function parseXmlDoc(raw) {
-    const xml = new DOMParser().parseFromString(raw, 'application/xml');
-    const ps = [...xml.getElementsByTagNameNS('*', 'p')];
-    if (ps.length) return ps.map((p) => `<p>${esc((p.textContent || '').trim())}</p>`).join('');
-    return `<pre>${esc(raw)}</pre>`;
+    return { html: htmlParts.join('<hr>') || '<p>(Empty EPUB)</p>', rawSource: rawParts.join('\n') };
   }
 
   function parseDelimited(text, sep) {
@@ -483,173 +561,207 @@
     return cells;
   }
 
-  /* --- 6. Plain Text & Markdown to Preserved Page HTML --- */
-  function plainToHtml(txt, title) {
-    const paras = String(txt || '').split(/\r?\n\r?\n+/);
-    const body = paras.map((p) => `<p>${esc(p).replace(/\r?\n/g, '<br>')}</p>`).join('');
-    return (title ? `<h2>${esc(title)}</h2>` : '') + (body || '<p></p>');
+  function parseSylk(text) {
+    const cells = {};
+    let curR = 1, curC = 1;
+    String(text || '').split(/\r?\n/).forEach((line) => {
+      if (!line.startsWith('C;')) return;
+      let val = null;
+      line.split(';').forEach((p) => {
+        if (p.startsWith('Y')) curR = Number(p.slice(1)) || curR;
+        else if (p.startsWith('X')) curC = Number(p.slice(1)) || curC;
+        else if (p.startsWith('K')) val = p.slice(1).replace(/^"|"$/g, '');
+      });
+      if (val !== null && curC >= 1 && curC <= 26 && curR >= 1 && curR <= 200) cells[String.fromCharCode(64 + curC) + curR] = val;
+    });
+    return cells;
+  }
+
+  function parseDif(text) {
+    const cells = {};
+    const lines = String(text || '').split(/\r?\n/);
+    let inData = false, r = 0, c = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const ln = lines[i].trim();
+      if (ln === 'DATA') { inData = true; i += 2; continue; }
+      if (!inData) continue;
+      if (ln === '-1,0') {
+        const next = (lines[++i] || '').trim();
+        if (next === 'BOT') { r++; c = 0; } else if (next === 'EOD') break;
+      } else if (/^[01],/.test(ln)) {
+        const [t, num] = ln.split(',');
+        const strVal = (lines[++i] || '').trim().replace(/^"|"$/g, '');
+        const val = t === '0' ? (num || '').trim() : strVal;
+        if (r >= 1 && c < 26 && val !== '' && val !== 'V') cells[String.fromCharCode(65 + c) + r] = val;
+        c++;
+      }
+    }
+    return cells;
+  }
+
+  function parseMhtml(raw) {
+    const m = /<body[^>]*>([\s\S]*?)<\/body>/i.exec(raw);
+    return cleanHtml((m ? m[1] : raw).replace(/=\r?\n/g, '').replace(/=([0-9A-F]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16))));
+  }
+
+  function plainToHtml(txt) {
+    return String(txt || '').split(/\r?\n\r?\n+/).map((p) => `<p>${esc(p).replace(/\r?\n/g, '<br>')}</p>`).join('') || '<p></p>';
   }
 
   function mdToHtml(md) {
     const lines = String(md || '').split(/\r?\n/);
     let html = '', inUl = false;
     lines.forEach((raw) => {
-      let line = esc(raw)
-        .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-        .replace(/\*(.+?)\*/g, '<em>$1</em>')
-        .replace(/`([^`]+)`/g, '<code>$1</code>');
+      let line = esc(raw).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/\*(.+?)\*/g, '<em>$1</em>').replace(/`([^`]+)`/g, '<code>$1</code>');
       if (/^###\s+/.test(raw)) { if (inUl) { html += '</ul>'; inUl = false; } html += `<h3>${line.replace(/^###\s+/, '')}</h3>`; }
       else if (/^##\s+/.test(raw)) { if (inUl) { html += '</ul>'; inUl = false; } html += `<h2>${line.replace(/^##\s+/, '')}</h2>`; }
       else if (/^#\s+/.test(raw)) { if (inUl) { html += '</ul>'; inUl = false; } html += `<h1>${line.replace(/^#\s+/, '')}</h1>`; }
-      else if (/^\s*[-*]\s+/.test(raw)) {
-        if (!inUl) { html += '<ul>'; inUl = true; }
-        html += `<li>${line.replace(/^\s*[-*]\s+/, '')}</li>`;
-      } else {
-        if (inUl) { html += '</ul>'; inUl = false; }
-        html += line.trim() ? `<p>${line}</p>` : '';
-      }
+      else if (/^\s*[-*]\s+/.test(raw)) { if (!inUl) { html += '<ul>'; inUl = true; } html += `<li>${line.replace(/^\s*[-*]\s+/, '')}</li>`; }
+      else { if (inUl) { html += '</ul>'; inUl = false; } html += line.trim() ? `<p>${line}</p>` : ''; }
     });
     if (inUl) html += '</ul>';
-    return html || '<p></p>';
+    return cleanHtml(html || '<p></p>');
   }
 
-  /* --- Master File Importer --- */
-  async function importFile(file) {
-    const name = file.name || 'Imported';
-    const low = name.toLowerCase();
-    const ext = (low.match(/\.([a-z0-9]+)$/) || ['', ''])[1];
-    const baseName = name.replace(/\.[^.]+$/, '');
+  /* --- Format Registry (explicitly marks textOnly for legacy binary formats) --- */
+  const formats = [
+    ...['docx', 'docm', 'dotx', 'dotm', 'odt', 'ott', 'fodt', 'sxw', 'rtf', 'html', 'htm', 'mht', 'mhtml', 'md', 'markdown', 'rst', 'adoc', 'org', 'abw', 'fb2', 'xml', 'epub'].map((ext) => ({ ext, kind: 'doc', textOnly: false })),
+    ...['wri', 'doc', 'dot', 'wps', 'wpd'].map((ext) => ({ ext, kind: 'doc', textOnly: true })),
+    ...['xlsx', 'xlsm', 'xltx', 'xltm', 'ods', 'ots', 'fods', 'sxc', 'csv', 'tsv', 'slk', 'sylk', 'dif'].map((ext) => ({ ext, kind: 'sheet', textOnly: false })),
+    ...['xls', 'xlt', 'wks', 'xlr', 'wk1', 'wk3', 'wk4', '123'].map((ext) => ({ ext, kind: 'sheet', textOnly: true })),
+    ...['pptx', 'pptm', 'ppsx', 'ppsm', 'potx', 'potm', 'odp', 'otp', 'fodp', 'sxi'].map((ext) => ({ ext, kind: 'slides', textOnly: false })),
+    ...['ppt', 'pps', 'pot'].map((ext) => ({ ext, kind: 'slides', textOnly: true })),
+    ...['txt', 'tex', 'log', 'ini', 'cfg', 'yaml', 'yml', 'toml'].map((ext) => ({ ext, kind: 'text', textOnly: false })),
+  ];
+  const FORMAT_MAP = new Map(formats.map((f) => [f.ext, f]));
 
-    // Modern MS Word OOXML (standard, macro-enabled & templates)
-    if (['docx', 'docm', 'dotx', 'dotm'].includes(ext)) {
-      const res = await parseDocx(await file.arrayBuffer());
-      return Object.assign(CW.defaultDoc('word', baseName), { html: res.html, rawSource: res.rawSource, origExt: ext, origName: name });
-    }
-    // Modern MS Excel OOXML (standard, macro-enabled & templates)
-    if (['xlsx', 'xlsm', 'xltx', 'xltm'].includes(ext)) {
-      const res = await parseXlsx(await file.arrayBuffer());
-      return Object.assign(CW.defaultDoc('sheet', baseName), { cells: res.cells, styles: {}, rawSource: res.rawSource, origExt: ext, origName: name });
-    }
-    // OpenOffice / LibreOffice / StarOffice Spreadsheets (ZIP & Flat XML)
-    if (['ods', 'ots', 'sxc'].includes(ext)) {
-      const res = await parseOds(await file.arrayBuffer());
-      return Object.assign(CW.defaultDoc('sheet', baseName), { cells: res.cells, styles: {}, rawSource: res.rawSource, origExt: ext, origName: name });
-    }
-    if (ext === 'fods') {
-      const res = parseOdfSheetXml(await file.text());
-      return Object.assign(CW.defaultDoc('sheet', baseName), { cells: res.cells, styles: {}, rawSource: res.rawSource, origExt: ext, origName: name });
-    }
-    // Spreadsheet Interchange Formats: CSV, TSV, SYLK, DIF
-    if (ext === 'csv' || ext === 'tsv') {
-      const raw = await file.text();
-      return Object.assign(CW.defaultDoc('sheet', baseName), { cells: parseDelimited(raw, ext === 'tsv' ? '\t' : ','), styles: {}, rawSource: raw, origExt: ext, origName: name });
-    }
-    if (ext === 'slk' || ext === 'sylk') {
-      const raw = await file.text();
-      return Object.assign(CW.defaultDoc('sheet', baseName), { cells: parseSylk(raw), styles: {}, rawSource: raw, origExt: ext, origName: name });
-    }
-    if (ext === 'dif') {
-      const raw = await file.text();
-      return Object.assign(CW.defaultDoc('sheet', baseName), { cells: parseDif(raw), styles: {}, rawSource: raw, origExt: ext, origName: name });
-    }
-    // Legacy Binary Spreadsheets: Excel 97-2003, MS Works, Lotus 1-2-3
-    if (['xls', 'xlt', 'wks', 'xlr', 'wk1', 'wk3', 'wk4', '123'].includes(ext)) {
-      const rawText = extractLegacyBinaryText(await file.arrayBuffer());
-      const cells = {};
-      rawText.split(/\r?\n/).filter((x) => x.trim()).slice(0, 140).forEach((line, r) => {
-        line.split(/\t| {2,}/).slice(0, 12).forEach((cell, c) => {
-          if (cell.trim()) cells[String.fromCharCode(65 + c) + (r + 1)] = cell.trim();
+  /* --- Main Standalone API: read(file, opts) — NEVER throws! --- */
+  async function read(file, opts = {}) {
+    if (!file) return null;
+    const name = String(file.name || 'document');
+    const ext = (name.toLowerCase().match(/\.([a-z0-9]+)$/) || ['', ''])[1];
+    const fmt = FORMAT_MAP.get(ext);
+    if (!fmt) return null;
+
+    const base = { kind: fmt.kind, name, html: '', text: '', cells: null, slides: null, pictures: [], rawSource: '', origExt: ext, textOnly: fmt.textOnly, warnings: [] };
+    const getText = () => (typeof file.text === 'function' ? file.text() : new TextDecoder('utf-8').decode(file));
+    const getBuf = () => (typeof file.arrayBuffer === 'function' ? file.arrayBuffer() : Promise.resolve(file));
+
+    try {
+      if (['docx', 'docm', 'dotx', 'dotm'].includes(ext)) {
+        const res = await parseDocx(await getBuf());
+        base.html = res.html; base.text = htmlToPlainText(res.html); base.rawSource = res.rawSource;
+      } else if (['xlsx', 'xlsm', 'xltx', 'xltm'].includes(ext)) {
+        const res = await parseXlsx(await getBuf());
+        base.cells = res.cells; base.rawSource = res.rawSource;
+      } else if (['pptx', 'pptm', 'ppsx', 'ppsm', 'potx', 'potm'].includes(ext)) {
+        const res = await parsePptx(await getBuf());
+        base.slides = res.slides; base.rawSource = res.rawSource;
+      } else if (['odt', 'ott', 'sxw'].includes(ext)) {
+        const files = await unzip(await getBuf(), (n) => n === 'content.xml');
+        const res = parseOdfTextXml(await files.get('content.xml').text());
+        base.html = res.html; base.text = htmlToPlainText(res.html); base.rawSource = res.rawSource;
+      } else if (ext === 'fodt') {
+        const res = parseOdfTextXml(await getText());
+        base.html = res.html; base.text = htmlToPlainText(res.html); base.rawSource = res.rawSource;
+      } else if (['ods', 'ots', 'sxc'].includes(ext)) {
+        const files = await unzip(await getBuf(), (n) => n === 'content.xml');
+        const res = parseOdfSheetXml(await files.get('content.xml').text());
+        base.cells = res.cells; base.rawSource = res.rawSource;
+      } else if (ext === 'fods') {
+        const res = parseOdfSheetXml(await getText());
+        base.cells = res.cells; base.rawSource = res.rawSource;
+      } else if (['odp', 'otp', 'sxi'].includes(ext)) {
+        const files = await unzip(await getBuf(), (n) => n === 'content.xml');
+        const res = parseOdfPresXml(await files.get('content.xml').text());
+        base.slides = res.slides; base.rawSource = res.rawSource;
+      } else if (ext === 'fodp') {
+        const res = parseOdfPresXml(await getText());
+        base.slides = res.slides; base.rawSource = res.rawSource;
+      } else if (ext === 'epub') {
+        const res = await parseEpubToHtml(await getBuf());
+        base.html = res.html; base.text = htmlToPlainText(res.html); base.rawSource = res.rawSource;
+      } else if (ext === 'rtf') {
+        const raw = await getText();
+        base.html = rtfToHtml(raw); base.text = htmlToPlainText(base.html); base.rawSource = raw;
+      } else if (ext === 'wri') {
+        const txt = parseWri(await getBuf());
+        base.text = txt; base.html = plainToHtml(txt); base.rawSource = txt;
+        base.warnings.push('Only the text came out of this .wri file. The original file is kept.');
+      } else if (['doc', 'dot', 'wps', 'wpd'].includes(ext)) {
+        const buf = await getBuf();
+        const head = new TextDecoder('ascii').decode(new Uint8Array(buf.slice(0, 12)));
+        if (/^\{\\rtf/i.test(head)) {
+          const raw = new TextDecoder('utf-8').decode(new Uint8Array(buf));
+          base.html = rtfToHtml(raw); base.text = htmlToPlainText(base.html); base.rawSource = raw; base.textOnly = false;
+        } else {
+          const txt = extractLegacyBinaryText(buf);
+          base.text = txt; base.html = plainToHtml(txt); base.rawSource = txt;
+          base.warnings.push('Only the text came out of this legacy binary file. The original file is kept.');
+        }
+      } else if (['xls', 'xlt', 'wks', 'xlr', 'wk1', 'wk3', 'wk4', '123'].includes(ext)) {
+        const txt = extractLegacyBinaryText(await getBuf());
+        const cells = {};
+        txt.split(/\r?\n/).filter((x) => x.trim()).slice(0, 140).forEach((ln, r) => {
+          ln.split(/\t| {2,}/).slice(0, 12).forEach((v, c) => { if (v.trim()) cells[String.fromCharCode(65 + c) + (r + 1)] = v.trim(); });
         });
-      });
-      return Object.assign(CW.defaultDoc('sheet', baseName), { cells, styles: {}, rawSource: rawText, origExt: ext, origName: name });
-    }
-    // Modern MS PowerPoint OOXML (standard, macro, shows & templates)
-    if (['pptx', 'pptm', 'ppsx', 'ppsm', 'potx', 'potm'].includes(ext)) {
-      const res = await parsePptx(await file.arrayBuffer());
-      return Object.assign(CW.defaultDoc('slides', baseName), { slides: res.slides, activeSlide: 0, rawSource: res.rawSource, origExt: ext, origName: name });
-    }
-    // OpenOffice / LibreOffice / StarOffice Presentations (ZIP & Flat XML)
-    if (['odp', 'otp', 'sxi'].includes(ext)) {
-      const res = await parseOdp(await file.arrayBuffer());
-      return Object.assign(CW.defaultDoc('slides', baseName), { slides: res.slides, activeSlide: 0, rawSource: res.rawSource, origExt: ext, origName: name });
-    }
-    if (ext === 'fodp') {
-      const res = parseOdfPresXml(await file.text());
-      return Object.assign(CW.defaultDoc('slides', baseName), { slides: res.slides, activeSlide: 0, rawSource: res.rawSource, origExt: ext, origName: name });
-    }
-    // Legacy Binary PowerPoint
-    if (['ppt', 'pps', 'pot'].includes(ext)) {
-      const rawText = extractLegacyBinaryText(await file.arrayBuffer());
-      const chunks = rawText.split(/\n{2,}/).filter((x) => x.trim()).slice(0, 40);
-      const slides = chunks.length
-        ? chunks.map((ch, i) => {
-            const ls = ch.split('\n').filter(Boolean);
-            return { title: ls[0] || `Slide ${i + 1}`, subtitle: '', body: ls.slice(1).map((x) => '• ' + x).join('\n'), notes: '' };
-          })
-        : [{ title: baseName, subtitle: 'Legacy PPT', body: rawText, notes: '' }];
-      return Object.assign(CW.defaultDoc('slides', baseName), { slides, activeSlide: 0, rawSource: rawText, origExt: ext, origName: name });
-    }
-    // OpenOffice / LibreOffice / StarOffice Text (ZIP & Flat XML)
-    if (['odt', 'ott', 'sxw'].includes(ext)) {
-      const res = await parseOdt(await file.arrayBuffer());
-      return Object.assign(CW.defaultDoc('word', baseName), { html: res.html, rawSource: res.rawSource, origExt: ext, origName: name });
-    }
-    if (ext === 'fodt') {
-      const res = parseOdfTextXml(await file.text());
-      return Object.assign(CW.defaultDoc('word', baseName), { html: res.html, rawSource: res.rawSource, origExt: ext, origName: name });
-    }
-    // Rich Text Format — uses shared PluginsCraft CraftDocs.rtfToHtml (with colors, sizes, alignment) + XSS sanitization
-    if (ext === 'rtf') {
-      const raw = await file.text();
-      const rendered = (window.CraftDocs && typeof window.CraftDocs.rtfToHtml === 'function')
-        ? window.CraftDocs.rtfToHtml(raw)
-        : rtfToHtml(raw);
-      return Object.assign(CW.defaultDoc('word', baseName), { html: CW.sanitizeHtml(rendered), rawSource: raw, origExt: 'rtf', origName: name });
-    }
-    // Windows Write
-    if (ext === 'wri') {
-      const rawText = parseWri(await file.arrayBuffer());
-      return Object.assign(CW.defaultDoc('word', baseName), { html: plainToHtml(rawText), rawSource: rawText, origExt: 'wri', origName: name });
-    }
-    // Legacy Binary Word / Works / WordPerfect (also detects RTF disguised as .doc!)
-    if (['doc', 'dot', 'wps', 'wpd'].includes(ext)) {
-      const buf = await file.arrayBuffer();
-      const head = new TextDecoder('ascii').decode(new Uint8Array(buf.slice(0, 12)));
-      if (/^\{\\rtf/i.test(head)) {
-        const raw = new TextDecoder('utf-8').decode(new Uint8Array(buf));
-        const rendered = (window.CraftDocs && typeof window.CraftDocs.rtfToHtml === 'function')
-          ? window.CraftDocs.rtfToHtml(raw)
-          : rtfToHtml(raw);
-        return Object.assign(CW.defaultDoc('word', baseName), { html: CW.sanitizeHtml(rendered), rawSource: raw, origExt: 'rtf', origName: name });
+        base.cells = cells; base.text = txt; base.rawSource = txt;
+        base.warnings.push('Only the text came out of this legacy spreadsheet. The original file is kept.');
+      } else if (['ppt', 'pps', 'pot'].includes(ext)) {
+        const txt = extractLegacyBinaryText(await getBuf());
+        const chunks = txt.split(/\n{2,}/).filter((x) => x.trim()).slice(0, 40);
+        base.slides = chunks.length ? chunks.map((ch, i) => { const ls = ch.split('\n').filter(Boolean); return { title: ls[0] || `Slide ${i + 1}`, subtitle: '', body: ls.slice(1).map((x) => '• ' + x).join('\n'), html: cleanHtml(ls.map((x) => `<p>${esc(x)}</p>`).join('')), notes: '' }; }) : [{ title: name, subtitle: '', body: txt, html: plainToHtml(txt), notes: '' }];
+        base.text = txt; base.rawSource = txt;
+        base.warnings.push('Only the text came out of this legacy presentation. The original file is kept.');
+      } else if (ext === 'csv' || ext === 'tsv') {
+        const raw = await getText();
+        base.cells = parseDelimited(raw, ext === 'tsv' ? '\t' : ','); base.text = raw; base.rawSource = raw;
+      } else if (ext === 'slk' || ext === 'sylk') {
+        const raw = await getText();
+        base.cells = parseSylk(raw); base.text = raw; base.rawSource = raw;
+      } else if (ext === 'dif') {
+        const raw = await getText();
+        base.cells = parseDif(raw); base.text = raw; base.rawSource = raw;
+      } else if (ext === 'html' || ext === 'htm') {
+        const raw = await getText();
+        const m = /<body[^>]*>([\s\S]*?)<\/body>/i.exec(raw);
+        base.html = cleanHtml(m ? m[1] : raw); base.text = htmlToPlainText(base.html); base.rawSource = raw;
+      } else if (ext === 'mht' || ext === 'mhtml') {
+        const raw = await getText();
+        base.html = parseMhtml(raw); base.text = htmlToPlainText(base.html); base.rawSource = raw;
+      } else if (['abw', 'fb2', 'xml'].includes(ext)) {
+        const raw = await getText();
+        const ps = extractXmlTagText(raw, 'p');
+        base.html = cleanHtml(ps.length ? ps.map((t) => `<p>${esc(t)}</p>`).join('') : `<pre>${esc(raw)}</pre>`);
+        base.text = ps.join('\n\n') || raw; base.rawSource = raw;
+      } else if (['md', 'markdown', 'rst', 'adoc', 'org'].includes(ext)) {
+        const raw = await getText();
+        base.html = mdToHtml(raw); base.text = raw; base.rawSource = raw;
+      } else {
+        const raw = await getText();
+        base.text = raw; base.html = plainToHtml(raw); base.rawSource = raw;
       }
-      const rawText = extractLegacyBinaryText(buf);
-      return Object.assign(CW.defaultDoc('word', baseName), { html: plainToHtml(rawText), rawSource: rawText, origExt: ext, origName: name });
+      return base;
+    } catch {
+      return null;
     }
-    // Web / MHTML / AbiWord / FictionBook / XML (always sanitized before rendering)
-    if (ext === 'html' || ext === 'htm') {
-      const raw = await file.text();
-      const m = /<body[^>]*>([\s\S]*?)<\/body>/i.exec(raw);
-      return Object.assign(CW.defaultDoc('word', baseName), { html: CW.sanitizeHtml(m ? m[1] : raw), rawSource: raw, origExt: ext, origName: name });
-    }
-    if (ext === 'mht' || ext === 'mhtml') {
-      const raw = await file.text();
-      return Object.assign(CW.defaultDoc('word', baseName), { html: CW.sanitizeHtml(parseMhtml(raw)), rawSource: raw, origExt: ext, origName: name });
-    }
-    if (['abw', 'fb2', 'xml'].includes(ext)) {
-      const raw = await file.text();
-      return Object.assign(CW.defaultDoc('word', baseName), { html: parseXmlDoc(raw), rawSource: raw, origExt: ext, origName: name });
-    }
-    // Markdown & Structured Text Formats
-    if (['md', 'markdown', 'rst', 'adoc', 'org'].includes(ext)) {
-      const raw = await file.text();
-      return Object.assign(CW.defaultDoc('word', baseName), { html: mdToHtml(raw), rawSource: raw, origExt: ext, origName: name });
-    }
-    if (['txt', 'tex', 'log', 'ini', 'cfg', 'yaml', 'yml', 'toml'].includes(ext)) {
-      const raw = await file.text();
-      return Object.assign(CW.defaultDoc('word', baseName), { html: plainToHtml(raw), rawSource: raw, origExt: ext, origName: name });
-    }
-    return null;
   }
 
-  window.CraftWorksImport = { importFile, rtfToHtml, parseWri, extractLegacyBinaryText, parseDocx, parseXlsx, parsePptx, mdToHtml, plainToHtml };
-})();
+  const api = {
+    v: 1,
+    read,
+    formats,
+    unzip,
+    cleanHtml,
+    rtfToHtml,
+    parseWri,
+    extractLegacyBinaryText,
+    parseSylk,
+    parseDif,
+    mdToHtml,
+    plainToHtml,
+  };
+
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  if (root) root.CraftWorksImport = api;
+})(typeof window !== 'undefined' ? window : globalThis);

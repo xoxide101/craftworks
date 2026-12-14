@@ -6,56 +6,12 @@
   'use strict';
   const CW = window.CraftWorks;
 
-  /* --- Minimal Pure-JS ZIP Reader (supports Stored=0 and Deflate=8 via DecompressionStream) --- */
+  /* Reuse the single bomb-safe ZIP reader from CraftWorksImport (Item 7) */
   async function unzipEntries(arrayBuffer) {
-    const view = new DataView(arrayBuffer);
-    const bytes = new Uint8Array(arrayBuffer);
-    const dec = new TextDecoder('utf-8');
-
-    // Find End of Central Directory (0x06054b50)
-    let eocd = -1;
-    for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65558); i--) {
-      if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    if (window.CraftWorksImport && typeof window.CraftWorksImport.unzip === 'function') {
+      return window.CraftWorksImport.unzip(arrayBuffer);
     }
-    if (eocd < 0) throw new Error('Not a valid ZIP/EPUB archive.');
-
-    const cdCount = view.getUint16(eocd + 10, true);
-    let ptr = view.getUint32(eocd + 16, true);
-    const files = new Map();
-
-    for (let i = 0; i < cdCount; i++) {
-      if (view.getUint32(ptr, true) !== 0x02014b50) break;
-      const method = view.getUint16(ptr + 10, true);
-      const compSize = view.getUint32(ptr + 20, true);
-      const nameLen = view.getUint16(ptr + 28, true);
-      const extraLen = view.getUint16(ptr + 30, true);
-      const commentLen = view.getUint16(ptr + 32, true);
-      const localOff = view.getUint32(ptr + 42, true);
-      const name = dec.decode(bytes.subarray(ptr + 46, ptr + 46 + nameLen));
-      ptr += 46 + nameLen + extraLen + commentLen;
-
-      if (name.endsWith('/')) continue;
-      const lNameLen = view.getUint16(localOff + 26, true);
-      const lExtraLen = view.getUint16(localOff + 28, true);
-      const dataStart = localOff + 30 + lNameLen + lExtraLen;
-      const rawSlice = bytes.subarray(dataStart, dataStart + compSize);
-
-      files.set(name, {
-        name,
-        async bytes() {
-          if (method === 0) return rawSlice;
-          if (method === 8) {
-            if (typeof DecompressionStream === 'undefined') throw new Error('Browser does not support DecompressionStream.');
-            const ds = new DecompressionStream('deflate-raw');
-            const stream = new Blob([rawSlice]).stream().pipeThrough(ds);
-            return new Uint8Array(await new Response(stream).arrayBuffer());
-          }
-          throw new Error('Unsupported ZIP compression method: ' + method);
-        },
-        async text() { return dec.decode(await this.bytes()); },
-      });
-    }
-    return files;
+    throw new Error('CraftWorksImport.unzip not loaded');
   }
 
   function resolvePath(baseDir, rel) {

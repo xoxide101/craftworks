@@ -151,13 +151,16 @@
   };
 
   function loadAll() {
-    try {
-      const saved = JSON.parse(localStorage.getItem(STORE_KEY) || '[]');
-      if (Array.isArray(saved) && saved.length) {
-        state.docs = saved;
-        state.activeDocId = saved[0].id;
-      }
-    } catch {}
+    // Item 4: In embed/frame mode, NEVER read or write the user's saved craftworks-docs-v1 localStorage!
+    if (!state.embed) {
+      try {
+        const saved = JSON.parse(localStorage.getItem(STORE_KEY) || '[]');
+        if (Array.isArray(saved) && saved.length) {
+          state.docs = saved;
+          state.activeDocId = saved[0].id;
+        }
+      } catch {}
+    }
     if (!state.docs.length) {
       const initialMod = ['word', 'sheet', 'graph', 'notepad', 'slides', 'image', 'viewer'].includes(state.activeMod) ? state.activeMod : 'word';
       const d = defaultDoc(initialMod);
@@ -169,23 +172,38 @@
     } catch {}
   }
 
-  /* --- Security: Strict Same-Origin postMessage & DOM HTML Sanitizer --- */
-  function safeOrigin() {
-    return (typeof location !== 'undefined' && location.origin && location.origin !== 'null')
-      ? location.origin
-      : null;
+  /* --- Security: Strict Same-Origin + Allowlisted ?host= postMessage & DOM HTML Sanitizer --- */
+  const EXTRA_ALLOWED_HOSTS = new Set([
+    'https://xoxide101.github.io',
+    'http://192.168.43.8',
+    'https://www.isfx.net',
+  ]);
+  let parentOrigin = null;
+
+  function allowedHostOrigins() {
+    const set = new Set();
+    if (typeof location !== 'undefined' && location.origin && location.origin !== 'null') {
+      set.add(location.origin);
+    }
+    const hostParam = params.get('host');
+    if (hostParam && EXTRA_ALLOWED_HOSTS.has(hostParam)) {
+      set.add(hostParam);
+    }
+    return set;
   }
 
   function isTrustedParent(event) {
-    const orig = safeOrigin();
-    if (!orig) return false;
-    return Boolean(event && event.source === window.parent && event.origin === orig);
+    if (!event || event.source !== window.parent) return false;
+    const allowed = allowedHostOrigins();
+    if (!allowed.has(event.origin)) return false;
+    if (!parentOrigin) parentOrigin = event.origin;
+    return event.origin === parentOrigin;
   }
 
   function postToParent(payload) {
-    const orig = safeOrigin();
-    if (!orig || !window.parent || window.parent === window) return;
-    try { window.parent.postMessage(payload, orig); } catch {}
+    const target = parentOrigin || (typeof location !== 'undefined' && location.origin !== 'null' ? location.origin : null);
+    if (!target || !window.parent || window.parent === window) return;
+    try { window.parent.postMessage(payload, target); } catch {}
   }
 
   function sanitizeHtml(rawHtml) {
@@ -236,14 +254,17 @@
   }
 
   function saveAll(silent) {
-    try { localStorage.setItem(STORE_KEY, JSON.stringify(state.docs.slice(0, 30))); } catch {}
+    // Item 4: Never write to STORE_KEY when running embedded in a host frame (host owns storage)
+    if (!state.embed) {
+      try { localStorage.setItem(STORE_KEY, JSON.stringify(state.docs.slice(0, 30))); } catch {}
+    }
     state.dirty = false;
     const dot = document.getElementById('cwDirty');
     if (dot) dot.classList.remove('on');
     if (state.embed) {
       postToParent({ type: 'cw:save', doc: getActiveDoc() });
     }
-    if (!silent) toast('Saved locally');
+    if (!silent) toast(state.embed ? 'Sent to host' : 'Saved locally');
   }
 
   function markDirty() {
@@ -327,7 +348,8 @@
   window.CraftWorks = {
     state, mk, uid, defaultDoc, TEMPLATES, loadAll, saveAll, markDirty,
     getActiveDoc, setStatus, toast, downloadFile, buildRibbon, THEME_KEY,
-    isTrustedParent, postToParent, sanitizeHtml,
+    isTrustedParent, postToParent, tellHost: postToParent,
+    sanitizeHtml, cleanHtml: sanitizeHtml,
     registerModule(name, impl) { state.modules[name] = impl; },
   };
 })();

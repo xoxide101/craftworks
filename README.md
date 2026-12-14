@@ -46,6 +46,41 @@ Open `plugin-demo.html` to test both Modal and Inline embedded modes.
 
 ---
 
-## Run Locally
+## Supported Document Formats
+
+### Read with layout
+- **Word / Documents:** `.docx`, `.odt`, `.rtf` (via PluginsCraft `CraftDocs` engine), `.html` / `.htm`, `.mht` / `.mhtml`, `.md`, `.epub`, `.fb2`, `.txt`
+- **Spreadsheets:** `.xlsx`, `.ods`, `.csv`, `.tsv`, `.slk` (SYLK), `.dif` (Data Interchange Format)
+- **Presentations:** `.pptx`, `.odp`
+- **Images & PDF:** `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.bmp`, `.ico`, `.svg`, `.pdf`
+
+### Text only (legacy binary recovery)
+- **Old binary documents:** `.doc`, `.dot`, `.wri` (Windows Write), `.wps` (MS Works), `.wpd` (WordPerfect)
+- **Old binary spreadsheets:** `.xls`, `.xlt`, `.wks`, `.xlr`, `.wk1`, `.wk3`, `.wk4`, `.123`
+- **Old binary presentations:** `.ppt`, `.pps`, `.pot`
+
+Legacy binary files display an inline notice (*"Only the text came out of this file. The original file is kept."*) and set `textOnly: true` in `CraftWorksImport.read()`.
+
+---
+
+## Standalone Modules (Vendorable by SynCraft & Other Apps)
+
+- `js/craftworks-import.js` — `window.CraftWorksImport` (`v: 1`): zero-dependency format importer, bomb-safe ZIP reader (`unzip`), and strict HTML sanitizer (`cleanHtml`).
+- `js/craftworks-formula.js` — `window.CraftWorksFormula`: pure-JS spreadsheet formula evaluator (`=SUM`, `=AVG`, `=MIN`, `=MAX`, `=COUNT`, `=IF`, `#CYCLE` loop guard).
+- `js/craftworks-present.js` — `window.CraftWorksPresent`: standalone fullscreen slide presenter (`open(slides, { start, onClose, theme })`).
+
+---
+
+## Run Locally & Test
 
 Zero build step — open through any static web server (Apache, Nginx, or `python -m http.server 8000`) and visit `index.html`.
+
+Run the unit tests (requires Node 18+):
+
+```bash
+npm test
+```
+
+## License
+
+MIT — see [LICENSE](LICENSE).

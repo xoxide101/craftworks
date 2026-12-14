@@ -250,6 +250,26 @@
     ws.append(layer);
   }
 
+  function computeTextAnchor(ws, range) {
+    try {
+      const container = ws.querySelector('.cw-paper, .cw-slide-canvas, .cw-np-ed') || ws;
+      const blocks = Array.from(container.querySelectorAll('p, h1, h2, h3, h4, h5, h6, li, blockquote, pre, td, th, div.cw-slide-title, div.cw-slide-sub, div.cw-slide-body'));
+      let node = range.startContainer;
+      if (node && node.nodeType === 3) node = node.parentElement;
+      const blockEl = node && node.closest ? node.closest('p, h1, h2, h3, h4, h5, h6, li, blockquote, pre, td, th, div.cw-slide-title, div.cw-slide-sub, div.cw-slide-body') : null;
+      const blockIdx = blockEl ? Math.max(0, blocks.indexOf(blockEl)) : 0;
+      const rootEl = blockEl || container;
+      const preRange = document.createRange();
+      preRange.selectNodeContents(rootEl);
+      preRange.setEnd(range.startContainer, range.startOffset);
+      const start = preRange.toString().length;
+      const end = start + range.toString().length;
+      return { block: blockIdx, start, end };
+    } catch {
+      return null;
+    }
+  }
+
   document.addEventListener('mouseup', () => {
     if (!active || tool !== 'text') return;
     const ws = document.getElementById('cwWorkspace');
@@ -262,7 +282,8 @@
     const range = sel.getRangeAt(0);
     if (!ws.contains(range.commonAncestorContainer)) return;
 
-    const pin = addPin(doc, { kind: 'text', quote: quote.slice(0, 220) });
+    const anchor = computeTextAnchor(ws, range);
+    const pin = addPin(doc, { kind: 'text', quote: quote.slice(0, 220), anchor });
     try {
       const span = document.createElement('mark');
       span.className = 'cw-inline-hl';
