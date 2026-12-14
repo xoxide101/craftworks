@@ -343,9 +343,9 @@
     add('🗒️', 'New Notepad File', () => createAndOpen('notepad'));
     add('📽️', 'New PowerPoint Deck', () => createAndOpen('slides'));
     add('🖼️', 'Open Image Viewer', () => openOrCreate('image'));
-    add('📚', 'Open PDF / EPUB Viewer', () => openOrCreate('viewer'));
+    add('📚', 'Open PDF / EPUB / Comic (.cbz) Viewer', () => openOrCreate('viewer'));
     menu.append(mk('div', 'cw-fsep'));
-    add('📂', 'Open File (.docx, .doc, .xlsx, .pptx, .rtf, .wri, .wps, .pdf, .epub, .html, .md, .txt, .csv, image)...', () => document.getElementById('cwFileInput').click());
+    add('📂', 'Open File (.docx, .xlsx, .pptx, .rtf, .pdf, .epub, .cbz, .eml, .vcf, .ics, .html, .md, image)...', () => document.getElementById('cwFileInput').click());
     add('💾', 'Save Locally (Ctrl+S)', () => saveAll(false));
     add('⬇', 'Download CraftWorks File (.cw.json)', () => {
       const d = getActiveDoc();
@@ -363,7 +363,7 @@
     if (!file) return;
     const name = file.name || 'Imported';
     const low = name.toLowerCase();
-    if (low.endsWith('.pdf') || low.endsWith('.epub') || file.type === 'application/pdf') {
+    if (low.endsWith('.pdf') || low.endsWith('.epub') || low.endsWith('.cbz') || file.type === 'application/pdf') {
       const d = defaultDoc('viewer', name);
       state.docs.push(d);
       state.activeDocId = d.id;

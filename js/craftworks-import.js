@@ -623,10 +623,177 @@
     return cleanHtml(html || '<p></p>');
   }
 
+  /* --- 6. Comic Book ZIP (.cbz), Saved Email (.eml), vCard (.vcf), iCalendar (.ics) --- */
+  function naturalCompare(a, b) {
+    return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
+  }
+
+  function mimeFromExt(name) {
+    const ext = (String(name || '').toLowerCase().match(/\.([a-z0-9]+)$/) || ['', ''])[1];
+    return { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', bmp: 'image/bmp' }[ext] || 'application/octet-stream';
+  }
+
+  async function parseCbz(buf) {
+    const files = await unzip(buf, (n) => !n.startsWith('__MACOSX/') && (/\.(jpe?g|png|webp|gif|bmp)$/i.test(n) || /(^|\/)ComicInfo\.xml$/i.test(n)));
+    let meta = {};
+    let rawSource = '';
+    for (const [k, entry] of files.entries()) {
+      if (/(^|\/)ComicInfo\.xml$/i.test(k)) {
+        rawSource = await entry.text();
+        ['Title', 'Series', 'Number', 'Writer', 'Publisher', 'Summary'].forEach((tag) => {
+          const vals = extractXmlTagText(rawSource, tag);
+          if (vals.length) meta[tag.toLowerCase()] = vals[0];
+        });
+        break;
+      }
+    }
+    const imgKeys = [...files.keys()].filter((k) => /\.(jpe?g|png|webp|gif|bmp)$/i.test(k)).sort(naturalCompare);
+    const pages = [];
+    for (const k of imgKeys) {
+      const bytes = await files.get(k).bytes();
+      pages.push({ name: k, mime: mimeFromExt(k), bytes });
+    }
+    const title = meta.title || (meta.series ? `${meta.series}${meta.number ? ' #' + meta.number : ''}` : '');
+    return { title, meta, pages, rawSource };
+  }
+
+  function decodeTransfer(body, encoding) {
+    const enc = String(encoding || '').toLowerCase().trim();
+    if (enc === 'quoted-printable') {
+      return String(body || '').replace(/=\r?\n/g, '').replace(/=([0-9A-F]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)));
+    }
+    if (enc === 'base64') {
+      try {
+        const clean = String(body || '').replace(/\s+/g, '');
+        if (typeof atob === 'function') return atob(clean);
+        if (typeof Buffer !== 'undefined') return Buffer.from(clean, 'base64').toString('utf8');
+      } catch {}
+    }
+    return String(body || '');
+  }
+
+  function parseEml(raw) {
+    const src = String(raw || '').replace(/\r\n/g, '\n');
+    const splitIdx = src.indexOf('\n\n');
+    const headRaw = splitIdx >= 0 ? src.slice(0, splitIdx) : src;
+    const bodyRaw = splitIdx >= 0 ? src.slice(splitIdx + 2) : '';
+    const unfolded = headRaw.replace(/\n[ \t]+/g, ' ');
+    const headers = {};
+    unfolded.split('\n').forEach((line) => {
+      const idx = line.indexOf(':');
+      if (idx > 0) headers[line.slice(0, idx).trim().toLowerCase()] = line.slice(idx + 1).trim();
+    });
+
+    const ct = headers['content-type'] || '';
+    const bMatch = /boundary="?([^";\s]+)"?/i.exec(ct);
+    let htmlBody = '';
+    let textBody = '';
+    if (bMatch) {
+      const parts = bodyRaw.split('--' + bMatch[1]).slice(1);
+      for (const part of parts) {
+        if (part.startsWith('--')) break;
+        const ps = part.replace(/^\n/, '');
+        const pSplit = ps.indexOf('\n\n');
+        if (pSplit < 0) continue;
+        const pHead = ps.slice(0, pSplit).toLowerCase();
+        const pBody = ps.slice(pSplit + 2).trim();
+        const pEnc = (/content-transfer-encoding:\s*([^\n]+)/i.exec(pHead) || ['', ''])[1];
+        if (pHead.includes('text/html') && !htmlBody) htmlBody = decodeTransfer(pBody, pEnc);
+        else if (pHead.includes('text/plain') && !textBody) textBody = decodeTransfer(pBody, pEnc);
+      }
+    } else {
+      const dec = decodeTransfer(bodyRaw, headers['content-transfer-encoding']);
+      if (ct.toLowerCase().includes('text/html')) htmlBody = dec;
+      else textBody = dec;
+    }
+
+    const subj = headers.subject || '(No Subject)';
+    const hdrHtml = `<h1>${esc(subj)}</h1><table><tbody>`
+      + (headers.from ? `<tr><th>From</th><td>${esc(headers.from)}</td></tr>` : '')
+      + (headers.to ? `<tr><th>To</th><td>${esc(headers.to)}</td></tr>` : '')
+      + (headers.date ? `<tr><th>Date</th><td>${esc(headers.date)}</td></tr>` : '')
+      + `</tbody></table><hr>`;
+    const contentHtml = htmlBody ? cleanHtml(htmlBody) : plainToHtml(textBody || '(Empty Email)');
+    return { html: cleanHtml(hdrHtml + contentHtml), text: `${subj}\nFrom: ${headers.from || ''}\nTo: ${headers.to || ''}\nDate: ${headers.date || ''}\n\n${textBody || htmlToPlainText(htmlBody)}` };
+  }
+
+  function parseVcf(raw) {
+    const src = String(raw || '').replace(/\r\n/g, '\n').replace(/\n[ \t]/g, '');
+    const cards = src.split(/BEGIN:VCARD/i).slice(1);
+    const blocks = [];
+    const textParts = [];
+    cards.forEach((c) => {
+      const end = c.search(/END:VCARD/i);
+      const body = end >= 0 ? c.slice(0, end) : c;
+      const fields = { fn: '', org: '', title: '', tels: [], emails: [], urls: [], adr: '', note: '' };
+      body.split('\n').forEach((ln) => {
+        const idx = ln.indexOf(':');
+        if (idx < 0) return;
+        const key = ln.slice(0, idx).split(';')[0].toUpperCase();
+        const val = ln.slice(idx + 1).replace(/\\n/gi, '\n').replace(/\\,/g, ',').trim();
+        if (!val) return;
+        if (key === 'FN') fields.fn = val;
+        else if (key === 'ORG') fields.org = val.replace(/;/g, ' · ');
+        else if (key === 'TITLE') fields.title = val;
+        else if (key === 'TEL') fields.tels.push(val);
+        else if (key === 'EMAIL') fields.emails.push(val);
+        else if (key === 'URL') fields.urls.push(val);
+        else if (key === 'ADR') fields.adr = val.split(';').filter(Boolean).join(', ');
+        else if (key === 'NOTE') fields.note = val;
+      });
+      const rows = [];
+      if (fields.title) rows.push(`<tr><th>Title</th><td>${esc(fields.title)}</td></tr>`);
+      if (fields.org) rows.push(`<tr><th>Organization</th><td>${esc(fields.org)}</td></tr>`);
+      fields.tels.forEach((t) => rows.push(`<tr><th>Phone</th><td>${esc(t)}</td></tr>`));
+      fields.emails.forEach((e) => rows.push(`<tr><th>Email</th><td>${esc(e)}</td></tr>`));
+      if (fields.adr) rows.push(`<tr><th>Address</th><td>${esc(fields.adr)}</td></tr>`);
+      fields.urls.forEach((u) => rows.push(`<tr><th>Website</th><td>${esc(u)}</td></tr>`));
+      if (fields.note) rows.push(`<tr><th>Note</th><td>${esc(fields.note)}</td></tr>`);
+      blocks.push(`<h2>${esc(fields.fn || 'Contact')}</h2><table><tbody>${rows.join('')}</tbody></table>`);
+      textParts.push([fields.fn, fields.title, fields.org, ...fields.tels, ...fields.emails].filter(Boolean).join(' · '));
+    });
+    return { html: cleanHtml(blocks.join('<hr>') || '<p>(Empty vCard)</p>'), text: textParts.join('\n') };
+  }
+
+  function formatIcsDate(v) {
+    const m = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})?(Z)?)?$/.exec(String(v || '').trim());
+    if (!m) return String(v || '');
+    return m[4] ? `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]}${m[7] ? ' UTC' : ''}` : `${m[1]}-${m[2]}-${m[3]}`;
+  }
+
+  function parseIcs(raw) {
+    const src = String(raw || '').replace(/\r\n/g, '\n').replace(/\n[ \t]/g, '');
+    const events = src.split(/BEGIN:VEVENT/i).slice(1);
+    const blocks = [];
+    const textParts = [];
+    events.forEach((ev) => {
+      const end = ev.search(/END:VEVENT/i);
+      const body = end >= 0 ? ev.slice(0, end) : ev;
+      const f = {};
+      body.split('\n').forEach((ln) => {
+        const idx = ln.indexOf(':');
+        if (idx < 0) return;
+        const key = ln.slice(0, idx).split(';')[0].toUpperCase();
+        const val = ln.slice(idx + 1).replace(/\\n/gi, '\n').replace(/\\,/g, ',').trim();
+        if (val) f[key] = val;
+      });
+      const rows = [];
+      if (f.DTSTART) rows.push(`<tr><th>Starts</th><td>${esc(formatIcsDate(f.DTSTART))}</td></tr>`);
+      if (f.DTEND) rows.push(`<tr><th>Ends</th><td>${esc(formatIcsDate(f.DTEND))}</td></tr>`);
+      if (f.LOCATION) rows.push(`<tr><th>Location</th><td>${esc(f.LOCATION)}</td></tr>`);
+      if (f.ORGANIZER) rows.push(`<tr><th>Organizer</th><td>${esc(f.ORGANIZER.replace(/^mailto:/i, ''))}</td></tr>`);
+      if (f.DESCRIPTION) rows.push(`<tr><th>Details</th><td>${esc(f.DESCRIPTION).replace(/\n/g, '<br>')}</td></tr>`);
+      blocks.push(`<h2>${esc(f.SUMMARY || 'Calendar Event')}</h2><table><tbody>${rows.join('')}</tbody></table>`);
+      textParts.push(`${f.SUMMARY || 'Event'} (${formatIcsDate(f.DTSTART || '')})${f.LOCATION ? ' @ ' + f.LOCATION : ''}`);
+    });
+    return { html: cleanHtml(blocks.join('<hr>') || '<p>(Empty Calendar)</p>'), text: textParts.join('\n') };
+  }
+
   /* --- Format Registry (explicitly marks textOnly for legacy binary formats) --- */
   const formats = [
-    ...['docx', 'docm', 'dotx', 'dotm', 'odt', 'ott', 'fodt', 'sxw', 'rtf', 'html', 'htm', 'mht', 'mhtml', 'md', 'markdown', 'rst', 'adoc', 'org', 'abw', 'fb2', 'xml', 'epub'].map((ext) => ({ ext, kind: 'doc', textOnly: false })),
+    ...['docx', 'docm', 'dotx', 'dotm', 'odt', 'ott', 'fodt', 'sxw', 'rtf', 'html', 'htm', 'mht', 'mhtml', 'eml', 'vcf', 'ics', 'md', 'markdown', 'rst', 'adoc', 'org', 'abw', 'fb2', 'xml', 'epub'].map((ext) => ({ ext, kind: 'doc', textOnly: false })),
     ...['wri', 'doc', 'dot', 'wps', 'wpd'].map((ext) => ({ ext, kind: 'doc', textOnly: true })),
+    ...['cbz'].map((ext) => ({ ext, kind: 'comic', textOnly: false })),
     ...['xlsx', 'xlsm', 'xltx', 'xltm', 'ods', 'ots', 'fods', 'sxc', 'csv', 'tsv', 'slk', 'sylk', 'dif'].map((ext) => ({ ext, kind: 'sheet', textOnly: false })),
     ...['xls', 'xlt', 'wks', 'xlr', 'wk1', 'wk3', 'wk4', '123'].map((ext) => ({ ext, kind: 'sheet', textOnly: true })),
     ...['pptx', 'pptm', 'ppsx', 'ppsm', 'potx', 'potm', 'odp', 'otp', 'fodp', 'sxi'].map((ext) => ({ ext, kind: 'slides', textOnly: false })),
@@ -729,6 +896,24 @@
       } else if (ext === 'mht' || ext === 'mhtml') {
         const raw = await getText();
         base.html = parseMhtml(raw); base.text = htmlToPlainText(base.html); base.rawSource = raw;
+      } else if (ext === 'eml') {
+        const raw = await getText();
+        const res = parseEml(raw);
+        base.html = res.html; base.text = res.text; base.rawSource = raw;
+      } else if (ext === 'vcf') {
+        const raw = await getText();
+        const res = parseVcf(raw);
+        base.html = res.html; base.text = res.text; base.rawSource = raw;
+      } else if (ext === 'ics') {
+        const raw = await getText();
+        const res = parseIcs(raw);
+        base.html = res.html; base.text = res.text; base.rawSource = raw;
+      } else if (ext === 'cbz') {
+        const res = await parseCbz(await getBuf());
+        base.pictures = res.pages;
+        base.rawSource = res.rawSource;
+        base.text = `${res.title || name} (${res.pages.length} pages)`;
+        base.html = cleanHtml(`<h1>${esc(res.title || name)}</h1><p>${res.pages.length} comic pages</p>`);
       } else if (['abw', 'fb2', 'xml'].includes(ext)) {
         const raw = await getText();
         const ps = extractXmlTagText(raw, 'p');
@@ -758,6 +943,10 @@
     extractLegacyBinaryText,
     parseSylk,
     parseDif,
+    parseCbz,
+    parseEml,
+    parseVcf,
+    parseIcs,
     mdToHtml,
     plainToHtml,
   };

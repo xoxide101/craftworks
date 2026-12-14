@@ -109,12 +109,15 @@
 
     const fileInp = mk('input');
     fileInp.type = 'file';
-    fileInp.accept = '.pdf,.epub';
+    fileInp.accept = '.pdf,.epub,.cbz';
     fileInp.style.display = 'none';
     host.append(fileInp);
 
     let epubData = null;
+    let comicData = null; // { title, meta, pages: [{ name, url }] }
+    let comicMode = doc.comicMode || 'single'; // 'single' | 'spread' | 'strip'
     let curChapter = 0;
+    let curPage = doc.activePage || 0;
     let pdfBlobUrl = null;
     let chapterEl = null;
 
@@ -127,7 +130,7 @@
     function showEmpty() {
       side.textContent = '';
       side.append(mk('div', null, '📚 Document Outline'));
-      const note = mk('div', null, 'Open a PDF or EPUB file to view chapters, pages, and reading controls.');
+      const note = mk('div', null, 'Open a PDF, EPUB, or Comic (.cbz) file to view pages, chapters, and reading controls.');
       note.style.cssText = 'font-size:12px;color:var(--cw-muted)';
       side.append(note);
 
@@ -135,13 +138,13 @@
       const box = mk('div');
       box.style.cssText = 'margin:auto;text-align:center;padding:36px 28px;border:2px dashed var(--cw-line);border-radius:14px;background:var(--cw-surface);max-width:460px';
       const ico = mk('div', null, '📚'); ico.style.fontSize = '44px';
-      const openBtn = mk('button', 'cw-rbig on', '📂 Open PDF or EPUB...');
+      const openBtn = mk('button', 'cw-rbig on', '📂 Open PDF, EPUB, or CBZ...');
       openBtn.type = 'button';
       openBtn.style.cssText = 'margin:12px auto 0;padding:8px 16px';
       openBtn.onclick = () => fileInp.click();
-      box.append(ico, mk('h3', null, 'PDF & EPUB Document Viewer'), mk('p', null, 'Drop a .pdf or .epub file here or click Open. Runs 100% offline in your browser with built-in EPUB unpacking and native PDF rendering.'), openBtn);
+      box.append(ico, mk('h3', null, 'PDF, EPUB & Comic (.cbz) Viewer'), mk('p', null, 'Drop a .pdf, .epub, or .cbz comic archive here or click Open. Runs 100% offline with single-page, 2-page spread, and vertical webtoon strip modes.'), openBtn);
       stage.append(box);
-      setStatus('Document Viewer · Ready', 'Supports .PDF & .EPUB');
+      setStatus('Document Viewer · Ready', 'Supports .PDF, .EPUB & .CBZ');
     }
 
     function showPdf(url, name) {
@@ -254,6 +257,102 @@
       }
     }
 
+    function showComicPage(idx) {
+      if (!comicData || !comicData.pages.length) return;
+      const step = comicMode === 'spread' ? 2 : 1;
+      curPage = Math.max(0, Math.min(comicData.pages.length - 1, idx));
+      doc.activePage = curPage;
+      doc.comicMode = comicMode;
+
+      side.querySelectorAll('.cw-rsub').forEach((b, i) => b.classList.toggle('on', i === curPage || (comicMode === 'spread' && i === curPage + 1)));
+
+      stage.textContent = '';
+      stage.style.padding = comicMode === 'strip' ? '12px' : '16px';
+      const holder = mk('div');
+      holder.style.cssText = comicMode === 'strip'
+        ? 'display:flex;flex-direction:column;align-items:center;gap:6px;width:100%;max-width:860px;transform-origin:top center'
+        : 'display:flex;gap:8px;align-items:center;justify-content:center;max-width:100%;transform-origin:top center';
+      holder.style.transform = `scale(${(state.zoom || 100) / 100})`;
+      chapterEl = holder;
+
+      const makePageImg = (p) => {
+        const im = mk('img');
+        im.src = p.url;
+        im.alt = p.name;
+        im.style.cssText = comicMode === 'strip'
+          ? 'width:100%;height:auto;border-radius:4px;box-shadow:0 4px 16px rgba(0,0,0,.22)'
+          : comicMode === 'spread'
+            ? 'max-width:49%;max-height:calc(100vh - 220px);object-fit:contain;border-radius:4px;box-shadow:0 6px 20px rgba(0,0,0,.28)'
+            : 'max-width:100%;max-height:calc(100vh - 220px);object-fit:contain;border-radius:4px;box-shadow:0 6px 20px rgba(0,0,0,.28)';
+        return im;
+      };
+
+      if (comicMode === 'strip') {
+        comicData.pages.forEach((p) => holder.append(makePageImg(p)));
+        stage.append(holder);
+      } else {
+        holder.append(makePageImg(comicData.pages[curPage]));
+        if (comicMode === 'spread' && curPage + 1 < comicData.pages.length) {
+          holder.append(makePageImg(comicData.pages[curPage + 1]));
+        }
+        const nav = mk('div');
+        nav.style.cssText = 'display:flex;gap:10px;align-items:center;justify-content:center;margin-top:12px';
+        const prevB = mk('button', 'cw-rsub', '◀ Prev Page'); prevB.type = 'button'; prevB.disabled = curPage === 0;
+        prevB.onclick = () => { showComicPage(curPage - step); CW.emitViewState && CW.emitViewState(); };
+        const nextB = mk('button', 'cw-rsub', 'Next Page ▶'); nextB.type = 'button'; nextB.disabled = curPage + step >= comicData.pages.length;
+        nextB.onclick = () => { showComicPage(curPage + step); CW.emitViewState && CW.emitViewState(); };
+        const lbl = mk('span', null, comicMode === 'spread' && curPage + 1 < comicData.pages.length
+          ? `Pages ${curPage + 1}–${curPage + 2} / ${comicData.pages.length}`
+          : `Page ${curPage + 1} / ${comicData.pages.length}`);
+        lbl.style.fontSize = '12.5px';
+        nav.append(prevB, lbl, nextB);
+        stage.append(holder, nav);
+        stage.scrollTop = 0;
+      }
+      setStatus(`Comic (.cbz) · ${comicData.title} · Page ${curPage + 1} / ${comicData.pages.length}`, comicMode === 'spread' ? '2-Page Spread' : comicMode === 'strip' ? 'Webtoon Strip' : 'Single Page');
+    }
+
+    async function loadCbzBuffer(buf, filename) {
+      try {
+        toast('Unpacking Comic (.cbz)...');
+        if (!window.CraftWorksImport || typeof window.CraftWorksImport.parseCbz !== 'function') {
+          throw new Error('CraftWorksImport.parseCbz not loaded');
+        }
+        const parsed = await window.CraftWorksImport.parseCbz(buf);
+        if (!parsed.pages.length) throw new Error('No comic page images found inside .cbz');
+        if (comicData && comicData.pages) comicData.pages.forEach((p) => URL.revokeObjectURL(p.url));
+        epubData = null;
+        comicData = {
+          title: parsed.title || filename.replace(/\.cbz$/i, ''),
+          meta: parsed.meta || {},
+          pages: parsed.pages.map((p) => ({ name: p.name, url: URL.createObjectURL(new Blob([p.bytes], { type: p.mime })) })),
+        };
+        doc.kind = 'cbz';
+        doc.title = comicData.title;
+        const inp = document.getElementById('cwDocName');
+        if (inp) inp.value = doc.title;
+
+        side.textContent = '';
+        side.append(mk('strong', null, '💬 ' + comicData.title));
+        if (comicData.meta.writer || comicData.meta.publisher) {
+          const m = mk('div', null, [comicData.meta.writer, comicData.meta.publisher].filter(Boolean).join(' · '));
+          m.style.cssText = 'font-size:12px;color:var(--cw-muted);margin-bottom:6px';
+          side.append(m);
+        }
+        comicData.pages.forEach((p, i) => {
+          const b = mk('button', 'cw-rsub', `Page ${i + 1}`);
+          b.type = 'button';
+          b.style.width = '100%';
+          b.onclick = () => showComicPage(i);
+          side.append(b);
+        });
+        showComicPage(0);
+        toast(`Opened Comic (${comicData.pages.length} pages)`);
+      } catch (err) {
+        toast('CBZ error: ' + err.message);
+      }
+    }
+
     async function handleFile(file) {
       if (!file) return;
       const low = (file.name || '').toLowerCase();
@@ -264,8 +363,11 @@
       } else if (low.endsWith('.epub')) {
         const buf = await file.arrayBuffer();
         await loadEpubBuffer(buf, file.name);
+      } else if (low.endsWith('.cbz')) {
+        const buf = await file.arrayBuffer();
+        await loadCbzBuffer(buf, file.name);
       } else {
-        toast('Select a .PDF or .EPUB file');
+        toast('Select a .PDF, .EPUB, or .CBZ file');
       }
     }
 
@@ -283,8 +385,18 @@
           { big: true, icon: '📂', label: 'Open', onClick: () => fileInp.click() },
           { stack: [
             { icon: '🖨', label: 'Print', onClick: () => window.print() },
-            { icon: '◀', label: 'Prev Chapter', onClick: () => epubData && showEpubChapter(curChapter - 1) },
-            { icon: '▶', label: 'Next Chapter', onClick: () => epubData && showEpubChapter(curChapter + 1) },
+            { icon: '◀', label: 'Prev Page / Ch', onClick: () => { if (comicData) showComicPage(curPage - (comicMode === 'spread' ? 2 : 1)); else if (epubData) showEpubChapter(curChapter - 1); } },
+            { icon: '▶', label: 'Next Page / Ch', onClick: () => { if (comicData) showComicPage(curPage + (comicMode === 'spread' ? 2 : 1)); else if (epubData) showEpubChapter(curChapter + 1); } },
+          ] },
+        ],
+      },
+      {
+        label: 'Comic (.cbz)',
+        items: [
+          { big: true, icon: '💬', label: '1-Page', onClick: () => { comicMode = 'single'; if (comicData) showComicPage(curPage); } },
+          { stack: [
+            { icon: '📖', label: '2-Page Spread', onClick: () => { comicMode = 'spread'; if (comicData) showComicPage(curPage); } },
+            { icon: '📜', label: 'Webtoon Strip', onClick: () => { comicMode = 'strip'; if (comicData) showComicPage(curPage); } },
           ] },
         ],
       },

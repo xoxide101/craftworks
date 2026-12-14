@@ -1,3 +1,7 @@
+v1.9 — 2026-12-14
+- Added Comic Book ZIP (.cbz) reader in Document Viewer with natural page sorting, ComicInfo.xml metadata, Single-Page, 2-Page Spread, and Vertical Webtoon Strip modes.
+- Added saved email (.eml), vCard contact (.vcf), and iCalendar event (.ics) importers with sanitized HTML card output and preserved raw source.
+
 v1.8 — 2026-12-14
 - Security hardening: strict HTML sanitizer (cleanHtml) across all importers & EPUB viewer, Content-Security-Policy meta tag, zero inline scripts/handlers.
 - Embed isolation: postMessage restricted to same-origin + explicit ?host= allowlist; embedded mode never reads or writes localStorage.

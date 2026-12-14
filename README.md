@@ -49,10 +49,10 @@ Open `plugin-demo.html` to test both Modal and Inline embedded modes.
 ## Supported Document Formats
 
 ### Read with layout
-- **Word / Documents:** `.docx`, `.odt`, `.rtf` (via PluginsCraft `CraftDocs` engine), `.html` / `.htm`, `.mht` / `.mhtml`, `.md`, `.epub`, `.fb2`, `.txt`
+- **Word / Documents:** `.docx`, `.odt`, `.rtf` (via PluginsCraft `CraftDocs` engine), `.html` / `.htm`, `.mht` / `.mhtml`, `.eml` (saved emails), `.vcf` (vCard contacts), `.ics` (calendar events), `.md`, `.epub`, `.fb2`, `.txt`
 - **Spreadsheets:** `.xlsx`, `.ods`, `.csv`, `.tsv`, `.slk` (SYLK), `.dif` (Data Interchange Format)
 - **Presentations:** `.pptx`, `.odp`
-- **Images & PDF:** `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.bmp`, `.ico`, `.svg`, `.pdf`
+- **Images, Comics & PDF:** `.cbz` (Comic Book ZIP with 1-page, 2-page spread & webtoon strip modes), `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.bmp`, `.ico`, `.svg`, `.pdf`
 
 ### Text only (legacy binary recovery)
 - **Old binary documents:** `.doc`, `.dot`, `.wri` (Windows Write), `.wps` (MS Works), `.wpd` (WordPerfect)

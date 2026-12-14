@@ -228,3 +228,46 @@ test('CraftWorksFormula evaluates aggregates, IF, arithmetic, and guards #CYCLE'
   assert.equal(out.B1, '#CYCLE');
   assert.equal(out.B2, '#CYCLE');
 });
+
+test('imports .cbz comic archive with natural page ordering and ComicInfo.xml', async () => {
+  const cbz = makeZip({
+    'ComicInfo.xml': '<ComicInfo><Series>Craft Heroes</Series><Number>1</Number><Writer>Alex</Writer></ComicInfo>',
+    'page10.png': new Uint8Array([137, 80, 78, 71]),
+    'page2.png': new Uint8Array([137, 80, 78, 71]),
+    'page1.jpg': new Uint8Array([255, 216, 255]),
+  });
+  const res = await CraftWorksImport.read(fakeFile('issue1.cbz', cbz));
+  assert.equal(res.kind, 'comic');
+  assert.equal(res.pictures.length, 3);
+  assert.deepEqual(res.pictures.map((p) => p.name), ['page1.jpg', 'page2.png', 'page10.png']);
+  assert.match(res.html, /Craft Heroes #1/);
+});
+
+test('imports .eml email with sanitized HTML body, .vcf contact, and .ics event', async () => {
+  const eml = [
+    'From: Alice <alice@example.com>',
+    'To: Bob <bob@example.com>',
+    'Date: Mon, 14 Dec 2026 09:00:00 -0700',
+    'Subject: Project Launch',
+    'Content-Type: text/html; charset=utf-8',
+    '',
+    '<p>Ready to ship!</p><script>alert(1)</script>',
+  ].join('\r\n');
+  const emlRes = await CraftWorksImport.read(fakeFile('launch.eml', eml));
+  assert.equal(emlRes.kind, 'doc');
+  assert.match(emlRes.html, /Project Launch/);
+  assert.match(emlRes.html, /Ready to ship!/);
+  assert.equal(/<script/i.test(emlRes.html), false);
+
+  const vcf = 'BEGIN:VCARD\r\nFN:Jane Doe\r\nORG:Craft Suite\r\nEMAIL:jane@example.com\r\nTEL:555-0199\r\nEND:VCARD';
+  const vcfRes = await CraftWorksImport.read(fakeFile('jane.vcf', vcf));
+  assert.equal(vcfRes.kind, 'doc');
+  assert.match(vcfRes.html, /Jane Doe/);
+  assert.match(vcfRes.html, /jane@example\.com/);
+
+  const ics = 'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:Design Sync\r\nDTSTART:20261215T140000Z\r\nLOCATION:Studio A\r\nEND:VEVENT\r\nEND:VCALENDAR';
+  const icsRes = await CraftWorksImport.read(fakeFile('meeting.ics', ics));
+  assert.equal(icsRes.kind, 'doc');
+  assert.match(icsRes.html, /Design Sync/);
+  assert.match(icsRes.html, /2026-12-15 14:00 UTC/);
+});
