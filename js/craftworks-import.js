@@ -791,8 +791,8 @@
 
   /* --- Format Registry (explicitly marks textOnly for legacy binary formats) --- */
   const formats = [
-    ...['docx', 'docm', 'dotx', 'dotm', 'odt', 'ott', 'fodt', 'sxw', 'rtf', 'html', 'htm', 'mht', 'mhtml', 'eml', 'vcf', 'ics', 'md', 'markdown', 'rst', 'adoc', 'org', 'abw', 'fb2', 'xml', 'epub'].map((ext) => ({ ext, kind: 'doc', textOnly: false })),
-    ...['wri', 'doc', 'dot', 'wps', 'wpd'].map((ext) => ({ ext, kind: 'doc', textOnly: true })),
+    ...['docx', 'docm', 'dotx', 'dotm', 'odt', 'ott', 'fodt', 'sxw', 'rtf', 'html', 'htm', 'mht', 'mhtml', 'eml', 'vcf', 'ics', 'md', 'markdown', 'rst', 'adoc', 'org', 'abw', 'fb2', 'xml', 'epub'].map((ext) => ({ ext, kind: 'word', textOnly: false })),
+    ...['wri', 'doc', 'dot', 'wps', 'wpd'].map((ext) => ({ ext, kind: 'word', textOnly: true })),
     ...['cbz'].map((ext) => ({ ext, kind: 'comic', textOnly: false })),
     ...['xlsx', 'xlsm', 'xltx', 'xltm', 'ods', 'ots', 'fods', 'sxc', 'csv', 'tsv', 'slk', 'sylk', 'dif'].map((ext) => ({ ext, kind: 'sheet', textOnly: false })),
     ...['xls', 'xlt', 'wks', 'xlr', 'wk1', 'wk3', 'wk4', '123'].map((ext) => ({ ext, kind: 'sheet', textOnly: true })),

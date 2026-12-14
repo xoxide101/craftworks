@@ -93,7 +93,7 @@ test('craftworks-import.js is standalone with zero CW. references', () => {
 test('HTML sanitizer strips scripts, event handlers, javascript: URLs, and svg', async () => {
   const dirty = '<p>Hello <b>World</b></p><img src="x" onerror="alert(1)"><a href="javascript:alert(2)">Bad</a><script>alert(3)</script><svg onload="alert(4)"></svg>';
   const res = await CraftWorksImport.read(fakeFile('evil.html', dirty));
-  assert.equal(res.kind, 'doc');
+  assert.equal(res.kind, 'word');
   assert.match(res.html, /Hello/);
   assert.equal(/<script/i.test(res.html), false);
   assert.equal(/onerror/i.test(res.html), false);
@@ -106,7 +106,7 @@ test('imports .docx with paragraphs', async () => {
     'word/document.xml': '<w:document><w:body><w:p><w:r><w:t>CraftWorks DOCX Test</w:t></w:r></w:p></w:body></w:document>',
   }, { deflate: true });
   const res = await CraftWorksImport.read(fakeFile('sample.docx', zip));
-  assert.equal(res.kind, 'doc');
+  assert.equal(res.kind, 'word');
   assert.equal(res.textOnly, false);
   assert.match(res.html, /CraftWorks DOCX Test/);
 });
@@ -139,7 +139,7 @@ test('imports .odt and .ods', async () => {
     'content.xml': '<office:document-content><office:body><office:text><text:h>ODT Heading</text:h><text:p>ODT body paragraph.</text:p></office:text></office:body></office:document-content>',
   });
   const odtRes = await CraftWorksImport.read(fakeFile('letter.odt', odt));
-  assert.equal(odtRes.kind, 'doc');
+  assert.equal(odtRes.kind, 'word');
   assert.match(odtRes.html, /ODT Heading/);
 
   const ods = makeZip({
@@ -158,7 +158,7 @@ test('imports .epub and sanitizes chapter HTML', async () => {
     'OEBPS/ch1.xhtml': '<html><body><h1>Chapter 1</h1><p>Safe book text</p><script>alert(9)</script></body></html>',
   });
   const res = await CraftWorksImport.read(fakeFile('book.epub', epub));
-  assert.equal(res.kind, 'doc');
+  assert.equal(res.kind, 'word');
   assert.match(res.html, /Safe book text/);
   assert.equal(/<script/i.test(res.html), false);
 });
@@ -166,7 +166,7 @@ test('imports .epub and sanitizes chapter HTML', async () => {
 test('imports .rtf with formatting', async () => {
   const rtf = '{\\rtf1\\ansi {\\b Bold Title}\\par Plain line.}';
   const res = await CraftWorksImport.read(fakeFile('memo.rtf', rtf));
-  assert.equal(res.kind, 'doc');
+  assert.equal(res.kind, 'word');
   assert.match(res.html, /<strong>Bold Title<\/strong>/);
   assert.match(res.html, /Plain line\./);
 });
@@ -179,7 +179,7 @@ test('imports legacy .wri and flags textOnly = true', async () => {
   dv.setUint32(0x0E, 128 + text.length, true);
   for (let i = 0; i < text.length; i++) bytes[128 + i] = text.charCodeAt(i);
   const res = await CraftWorksImport.read(fakeFile('old.wri', bytes));
-  assert.equal(res.kind, 'doc');
+  assert.equal(res.kind, 'word');
   assert.equal(res.textOnly, true);
   assert.match(res.text, /Hello from Windows Write 3\.1/);
 });
@@ -254,20 +254,20 @@ test('imports .eml email with sanitized HTML body, .vcf contact, and .ics event'
     '<p>Ready to ship!</p><script>alert(1)</script>',
   ].join('\r\n');
   const emlRes = await CraftWorksImport.read(fakeFile('launch.eml', eml));
-  assert.equal(emlRes.kind, 'doc');
+  assert.equal(emlRes.kind, 'word');
   assert.match(emlRes.html, /Project Launch/);
   assert.match(emlRes.html, /Ready to ship!/);
   assert.equal(/<script/i.test(emlRes.html), false);
 
   const vcf = 'BEGIN:VCARD\r\nFN:Jane Doe\r\nORG:Craft Suite\r\nEMAIL:jane@example.com\r\nTEL:555-0199\r\nEND:VCARD';
   const vcfRes = await CraftWorksImport.read(fakeFile('jane.vcf', vcf));
-  assert.equal(vcfRes.kind, 'doc');
+  assert.equal(vcfRes.kind, 'word');
   assert.match(vcfRes.html, /Jane Doe/);
   assert.match(vcfRes.html, /jane@example\.com/);
 
   const ics = 'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:Design Sync\r\nDTSTART:20261215T140000Z\r\nLOCATION:Studio A\r\nEND:VEVENT\r\nEND:VCALENDAR';
   const icsRes = await CraftWorksImport.read(fakeFile('meeting.ics', ics));
-  assert.equal(icsRes.kind, 'doc');
+  assert.equal(icsRes.kind, 'word');
   assert.match(icsRes.html, /Design Sync/);
   assert.match(icsRes.html, /2026-12-15 14:00 UTC/);
 });
