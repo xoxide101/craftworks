@@ -193,7 +193,54 @@
       catch (err) { toast('Module error: ' + err.message); console.error(err); }
     }
     renderDocTabs();
+    fitProportional();
     if (window.CraftWorksHighlighter) window.CraftWorksHighlighter.refresh();
+  }
+
+  /* Proportional auto-fit engine for SynCraft cards and narrow embedded panes */
+  function fitProportional() {
+    const w = window.innerWidth || 1000;
+    const h = window.innerHeight || 700;
+    const isCard = Boolean(state.card || (state.embed && (w < 580 || h < 420)));
+    const isMicro = Boolean(state.embed && (w < 300 || h < 220));
+    document.body.classList.toggle('cw-card', isCard);
+    document.body.classList.toggle('cw-micro', isMicro);
+
+    const ws = document.getElementById('cwWorkspace');
+    if (!ws) return;
+    const availW = Math.max(120, (ws.clientWidth || w) - 16);
+    const availH = Math.max(80, (ws.clientHeight || h) - 16);
+
+    // 1. Word paper (816px logical width -> proportional scale to card width)
+    const paper = ws.querySelector('.cw-paper');
+    if (paper) {
+      const scale = isCard ? Math.min(1, availW / 816) : (state.zoom || 100) / 100;
+      paper.style.transform = `scale(${scale.toFixed(4)})`;
+      paper.style.marginBottom = scale < 1 ? `-${Math.round(paper.offsetHeight * (1 - scale))}px` : '0px';
+    }
+
+    // 2. PowerPoint 16:9 slide (880x495 logical -> fit proportionally inside both width & height)
+    const slide = ws.querySelector('.cw-slide-canvas');
+    if (slide) {
+      const scale = isCard
+        ? Math.min(1, availW / 880, availH / 495)
+        : (state.zoom || 100) / 100;
+      slide.style.transform = `scale(${scale.toFixed(4)})`;
+    }
+
+    // 3. Graphs SVG card (responsive viewBox scales cleanly at 100% in card mode)
+    const grCard = ws.querySelector('.cw-gr-card');
+    if (grCard) {
+      grCard.style.transform = isCard ? 'none' : `scale(${(state.zoom || 100) / 100})`;
+    }
+
+    // 4. Viewer (hide outline sidebar automatically when narrow or in card view)
+    const viewerGrid = state.activeMod === 'viewer' ? ws.firstElementChild : null;
+    if (viewerGrid && viewerGrid.style) {
+      const narrow = isCard || w < 540;
+      viewerGrid.style.gridTemplateColumns = narrow ? '1fr' : '240px 1fr';
+      if (viewerGrid.firstElementChild) viewerGrid.firstElementChild.style.display = narrow ? 'none' : 'flex';
+    }
   }
 
   function applyViewEditState() {
@@ -414,7 +461,12 @@
     }
   });
 
-  // Boot initial view
+  // Boot initial view + live proportional resize listener (for SynCraft cards)
+  window.addEventListener('resize', fitProportional);
+  if (typeof ResizeObserver !== 'undefined') {
+    const wsEl = document.getElementById('cwWorkspace');
+    if (wsEl) new ResizeObserver(fitProportional).observe(wsEl);
+  }
   openModule(state.activeMod);
   if (state.embed && window.parent && window.parent !== window) {
     window.parent.postMessage({ type: 'cw:ready' }, '*');

@@ -34,6 +34,7 @@
       'embed=1',
       'mode=' + encodeURIComponent(mode),
       opts.single !== false ? 'single=1' : '',
+      opts.card ? 'card=1' : '',
       isView ? 'view=1' : '',
       opts.locked ? 'locked=1' : '',
       opts.sessionId ? 'session=' + encodeURIComponent(opts.sessionId) : '',

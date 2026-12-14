@@ -35,6 +35,16 @@ pre{background:#020617;padding:12px;border-radius:8px;overflow:auto;max-height:2
     <pre id="out">Host App Event Log — click any mode above, highlight a section (🖍 Highlight), or click "✓ Done & Return" to inspect live cw:pin & cw:save payloads.</pre>
   </div>
   <div class="card">
+    <h2 style="margin:0 0 6px;font-size:1.05rem">SynCraft Card-Size Proportional Preview (Real Card Dimensions)</h2>
+    <p style="margin:0 0 10px;font-size:13px;color:#94a3b8">Each card below embeds a different CraftWorks module in <code>card: true, viewMode: 'view'</code> — resize your window or hover tiny cards to reveal controls.</p>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px">
+      <div style="height:220px;border-radius:10px;overflow:hidden;border:1px solid #334155" id="cardWord"></div>
+      <div style="height:220px;border-radius:10px;overflow:hidden;border:1px solid #334155" id="cardGraph"></div>
+      <div style="height:220px;border-radius:10px;overflow:hidden;border:1px solid #334155" id="cardSlides"></div>
+      <div style="height:220px;border-radius:10px;overflow:hidden;border:1px solid #334155" id="cardSheet"></div>
+    </div>
+  </div>
+  <div class="card">
     <h2 style="margin:0 0 4px;font-size:1.05rem">Inline Embedded Single-Section Word Viewer (View Mode + Highlighter Ready)</h2>
     <div class="inline-host" id="inlineHost"></div>
   </div>
@@ -57,6 +67,20 @@ function openDemo(mode, viewMode) {
     }
   });
 }
+CraftWorksPlugin.mount(document.getElementById('cardWord'), {
+  mode: 'word', viewMode: 'view', single: true, card: true, sessionId: 'CARD-W1', title: 'Project Brief',
+  doc: { html: '<h1>Project Brief</h1><p>Proportionally scaled formatted Word document inside a 260×220px SynCraft card.</p><ul><li>Crisp typography</li><li>Click 🖍 to highlight</li></ul>' },
+  onPin(ev) { out.textContent = '📌 Card Pin: ' + ev.pin.fullId; }
+});
+CraftWorksPlugin.mount(document.getElementById('cardGraph'), {
+  mode: 'graph', viewMode: 'view', single: true, card: true, sessionId: 'CARD-G1', title: '3D Revenue'
+});
+CraftWorksPlugin.mount(document.getElementById('cardSlides'), {
+  mode: 'slides', viewMode: 'view', single: true, card: true, sessionId: 'CARD-S1', title: 'Pitch Deck'
+});
+CraftWorksPlugin.mount(document.getElementById('cardSheet'), {
+  mode: 'sheet', viewMode: 'view', single: true, card: true, sessionId: 'CARD-X1', title: 'Budget Calc'
+});
 CraftWorksPlugin.mount(document.getElementById('inlineHost'), {
   mode: 'word',
   viewMode: 'view',

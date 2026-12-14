@@ -135,6 +135,7 @@
   const state = {
     embed: params.get('embed') === '1',
     single: params.get('single') === '1',
+    card: params.get('card') === '1',
     readonly: params.get('readonly') === '1' || params.get('view') === '1',
     locked: params.get('locked') === '1',
     sessionId: params.get('session') || ('S-' + Math.random().toString(36).slice(2, 6).toUpperCase()),
