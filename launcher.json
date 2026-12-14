@@ -1,0 +1,9 @@
+{
+  "name": "CraftWorks",
+  "about": "Microsoft Works-style Office Suite & Embeddable Document Plugin: Word, Spreadsheet, Graphs, Notepad & Slides",
+  "group": "Office",
+  "icon": "💼",
+  "entry": "index.html",
+  "c1": "#1e3a8a",
+  "c2": "#2563eb"
+}

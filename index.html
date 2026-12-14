@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CraftWorks — Office Suite &amp; Document Plugin</title>
+<link rel="stylesheet" href="css/craftworks.css?v=20261214b">
+</head>
+<body>
+<div id="cw-app" class="cw-app">
+  <!-- Office Title Bar & Quick Access Toolbar -->
+  <header class="cw-titlebar" id="cwTitlebar">
+    <div class="cw-qat">
+      <button type="button" class="cw-brand" id="cwHomeBtn" title="CraftWorks Task Launcher (Home)">💼 <span>CraftWorks</span></button>
+      <span class="cw-sep"></span>
+      <button type="button" class="cw-qbtn" id="qatSave" title="Save (Ctrl+S)">💾</button>
+      <button type="button" class="cw-qbtn" id="qatUndo" title="Undo (Ctrl+Z)">↶</button>
+      <button type="button" class="cw-qbtn" id="qatRedo" title="Redo (Ctrl+Y)">↷</button>
+      <button type="button" class="cw-qbtn" id="qatPrint" title="Print / Save PDF (Ctrl+P)">🖨</button>
+    </div>
+    <div class="cw-doc-title">
+      <input type="text" id="cwDocName" value="Untitled Document" aria-label="Document title">
+      <span class="cw-dirty" id="cwDirty" title="Unsaved changes"></span>
+    </div>
+    <div class="cw-win-right">
+      <button type="button" class="cw-qbtn" id="cwThemeBtn" title="Toggle Light / Dark Theme">🌓</button>
+      <button type="button" class="cw-qbtn" id="cwPluginSaveBtn" style="display:none" title="Save back to host app">✓ Done &amp; Return</button>
+      <a class="cw-qbtn" id="cwBackCraft" href="../" title="Back to Craft Launcher">🏠</a>
+    </div>
+  </header>
+
+  <!-- Office Ribbon Tabs -->
+  <nav class="cw-tabs" id="cwTabs">
+    <button type="button" class="cw-tab cw-file-tab" id="cwFileTab">File</button>
+    <button type="button" class="cw-tab" data-mod="hub">🏠 Works Hub</button>
+    <button type="button" class="cw-tab" data-mod="word">📝 Word</button>
+    <button type="button" class="cw-tab" data-mod="sheet">📊 Spreadsheet</button>
+    <button type="button" class="cw-tab" data-mod="graph">📈 Graphs</button>
+    <button type="button" class="cw-tab" data-mod="notepad">🗒️ Notepad</button>
+    <button type="button" class="cw-tab" data-mod="slides">📽️ PowerPoint</button>
+    <button type="button" class="cw-tab" data-mod="image">🖼️ Images</button>
+    <button type="button" class="cw-tab" data-mod="viewer">📚 PDF / EPUB</button>
+    <span class="cw-tab-spacer"></span>
+    <span class="cw-embed-badge" id="cwEmbedBadge" style="display:none">Plugin Mode</span>
+  </nav>
+
+  <!-- Compact 1+3 Office Ribbon -->
+  <section class="cw-ribbon" id="cwRibbon" aria-label="Formatting and Tools Ribbon"></section>
+
+  <!-- Document Tabs Strip -->
+  <div class="cw-doctabs" id="cwDocTabs"></div>
+
+  <!-- Main Workspace -->
+  <main class="cw-workspace" id="cwWorkspace"></main>
+
+  <!-- Classic Office Status Bar with Live Stats & Zoom Slider -->
+  <footer class="cw-statusbar" id="cwStatusbar">
+    <span class="cw-stat" id="cwStatLeft">Ready</span>
+    <span class="cw-stat" id="cwStatMid"></span>
+    <div class="cw-zoom">
+      <button type="button" id="cwZoomOut" title="Zoom Out">−</button>
+      <input type="range" id="cwZoomRange" min="50" max="200" step="10" value="100" aria-label="Zoom level">
+      <button type="button" id="cwZoomIn" title="Zoom In">+</button>
+      <span id="cwZoomVal">100%</span>
+    </div>
+  </footer>
+</div>
+
+<!-- Backstage File Menu Overlay -->
+<div class="cw-file-overlay" id="cwFileOverlay" style="display:none"></div>
+<!-- Fullscreen Slide Presenter Overlay -->
+<div class="cw-present-overlay" id="cwPresentOverlay" style="display:none"></div>
+<!-- Toast Notification -->
+<div class="cw-toast" id="cwToast" style="display:none"></div>
+<!-- Hidden File Input -->
+<input type="file" id="cwFileInput" style="display:none" accept=".cw.json,.json,.txt,.md,.csv,.html,.htm,.pdf,.epub,.png,.jpg,.jpeg,.webp,.gif,.svg,.bmp,.ico">
+
+<script src="js/craftworks-core.js?v=20261214a"></script>
+<script src="js/mod-word.js?v=20261214a"></script>
+<script src="js/mod-notepad.js?v=20261214a"></script>
+<script src="js/mod-sheet.js?v=20261214a"></script>
+<script src="js/mod-graph.js?v=20261214a"></script>
+<script src="js/mod-slides.js?v=20261214a"></script>
+<script src="js/mod-image.js?v=20261214a"></script>
+<script src="js/mod-viewer.js?v=20261214a"></script>
+<script src="js/craftworks-app.js?v=20261214b"></script>
+</body>
+</html>

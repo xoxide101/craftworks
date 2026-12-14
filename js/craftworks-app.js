@@ -1,0 +1,381 @@
+/* CraftWorks Main App Controller — Works Task Hub, Tabs, File Menu, Zoom & Plugin postMessage Bridge */
+(function () {
+  'use strict';
+  const CW = window.CraftWorks;
+  const { state, mk, defaultDoc, TEMPLATES, loadAll, saveAll, markDirty, getActiveDoc, setStatus, toast, downloadFile, buildRibbon, THEME_KEY } = CW;
+
+  let activeCtrl = null;
+  const MOD_ICONS = { word: '📝', sheet: '📊', graph: '📈', notepad: '🗒️', slides: '📽️', image: '🖼️', viewer: '📚' };
+
+  function renderHub(host) {
+    buildRibbon([
+      {
+        label: 'Create New',
+        items: [
+          { big: true, icon: '📝', label: 'Word', onClick: () => createAndOpen('word') },
+          { stack: [
+            { icon: '📊', label: 'New Spreadsheet', onClick: () => createAndOpen('sheet') },
+            { icon: '📈', label: 'New Graph', onClick: () => createAndOpen('graph') },
+            { icon: '🗒️', label: 'New Notepad', onClick: () => createAndOpen('notepad') },
+          ] },
+        ],
+      },
+      {
+        label: 'Present & Files',
+        items: [
+          { big: true, icon: '📽️', label: 'Slides', onClick: () => createAndOpen('slides') },
+          { stack: [
+            { icon: '📂', label: 'Open File...', onClick: () => document.getElementById('cwFileInput').click() },
+            { icon: '🧩', label: 'Plugin Demo', onClick: () => window.open('plugin-demo.html', '_blank') },
+          ] },
+        ],
+      },
+    ]);
+
+    const hub = mk('div', 'cw-hub');
+    const hero = mk('div', 'cw-hub-hero');
+    const hLeft = mk('div');
+    hLeft.append(
+      mk('h2', null, '💼 CraftWorks — What would you like to create?'),
+      mk('p', null, 'True Microsoft Works & Classic Office suite — 100% offline, clean at any size, and embeddable as a document plugin in any Craft app.'),
+    );
+    const hRight = mk('button', 'cw-qbtn', '🧩 Test Plugin Embed');
+    hRight.style.cssText = 'background:rgba(255,255,255,.18);padding:8px 13px;font-size:13px';
+    hRight.onclick = () => window.open('plugin-demo.html', '_blank');
+    hero.append(hLeft, hRight);
+    hub.append(hero);
+
+    // 5 Core Module Tiles
+    const tiles = mk('div', 'cw-tiles');
+    [
+      ['word', '📝', 'Word Processor', 'Letters, reports, tables, printable pages & .doc/.html export'],
+      ['sheet', '📊', 'Spreadsheet', 'Live formulas (=SUM, =AVG, =IF), currency formatting & CSV'],
+      ['graph', '📈', 'Graphs Studio', 'Bar, Line, Area, Pie, Donut & Scatter charts (SVG / 600 DPI PNG)'],
+      ['notepad', '🗒️', 'Notepad', 'Fast plain-text, code & Markdown editor with live split preview'],
+      ['slides', '📽️', 'PowerPoint Slides', '16:9 slide decks, 5 themes, speaker notes & F5 Present Mode'],
+      ['image', '🖼️', 'Image Viewer', 'View, rotate, flip, adjust & export PNG, JPG, WebP, GIF & SVG'],
+      ['viewer', '📚', 'PDF & EPUB Viewer', 'Read PDFs and unpack/read EPUB books offline with chapters & themes'],
+    ].forEach(([mod, ico, title, desc]) => {
+      const t = mk('button', 'cw-tile');
+      t.type = 'button';
+      t.append(mk('span', 'tico', ico), mk('b', null, title), mk('small', null, desc));
+      t.onclick = () => openOrCreate(mod);
+      tiles.append(t);
+    });
+    hub.append(tiles);
+
+    // Templates
+    const tSec = mk('div', 'cw-hub-sec');
+    tSec.append(mk('h3', null, 'Quick-Start Templates'));
+    const tGrid = mk('div', 'cw-tpl-grid');
+    TEMPLATES.forEach((tpl) => {
+      const b = mk('button', 'cw-tpl');
+      b.type = 'button';
+      const ico = mk('span', null, tpl.icon); ico.style.fontSize = '22px';
+      const txt = mk('div');
+      txt.append(mk('b', null, tpl.name), mk('small', null, tpl.desc));
+      b.append(ico, txt);
+      b.onclick = () => {
+        const d = tpl.make();
+        state.docs.push(d);
+        state.activeDocId = d.id;
+        saveAll(true);
+        openModule(d.mod);
+      };
+      tGrid.append(b);
+    });
+    tSec.append(tGrid);
+    hub.append(tSec);
+
+    // Recent / Open Documents
+    const rSec = mk('div', 'cw-hub-sec');
+    rSec.append(mk('h3', null, `Open & Saved Documents (${state.docs.length})`));
+    const rGrid = mk('div', 'cw-tpl-grid');
+    state.docs.forEach((d) => {
+      const b = mk('button', 'cw-tpl');
+      b.type = 'button';
+      const ico = mk('span', null, MOD_ICONS[d.mod] || '📄'); ico.style.fontSize = '20px';
+      const txt = mk('div');
+      txt.append(mk('b', null, d.title), mk('small', null, `${d.mod.toUpperCase()} · ${new Date(d.updatedAt || Date.now()).toLocaleDateString()}`));
+      b.append(ico, txt);
+      b.onclick = () => { state.activeDocId = d.id; openModule(d.mod); };
+      rGrid.append(b);
+    });
+    rSec.append(rGrid);
+    hub.append(rSec);
+
+    host.append(hub);
+    setStatus('CraftWorks Hub · 7 Modules Ready', `${state.docs.length} saved local doc(s)`);
+  }
+
+  function createAndOpen(mod, title) {
+    const d = defaultDoc(mod, title);
+    state.docs.push(d);
+    state.activeDocId = d.id;
+    saveAll(true);
+    openModule(mod);
+  }
+
+  function openOrCreate(mod) {
+    const existing = state.docs.find((d) => d.mod === mod);
+    if (existing) {
+      state.activeDocId = existing.id;
+      openModule(mod);
+    } else {
+      createAndOpen(mod);
+    }
+  }
+
+  function renderDocTabs() {
+    const bar = document.getElementById('cwDocTabs');
+    if (!bar) return;
+    bar.textContent = '';
+    if (state.embed) { bar.style.display = 'none'; return; }
+    bar.style.display = 'flex';
+    state.docs.forEach((d) => {
+      const tab = mk('div', 'cw-dtab' + (d.id === state.activeDocId && state.activeMod !== 'hub' ? ' active' : ''));
+      const lbl = mk('span', null, `${MOD_ICONS[d.mod] || '📄'} ${d.title}`);
+      lbl.onclick = () => { state.activeDocId = d.id; openModule(d.mod); };
+      tab.append(lbl);
+      if (state.docs.length > 1) {
+        const x = mk('button', 'x', '✕');
+        x.type = 'button';
+        x.onclick = (e) => {
+          e.stopPropagation();
+          const idx = state.docs.findIndex((item) => item.id === d.id);
+          if (idx >= 0) state.docs.splice(idx, 1);
+          if (state.activeDocId === d.id) state.activeDocId = state.docs[0] ? state.docs[0].id : null;
+          saveAll(true);
+          openModule(state.docs[0] ? state.docs[0].mod : 'hub');
+        };
+        tab.append(x);
+      }
+      bar.append(tab);
+    });
+    const add = mk('button', 'cw-dtab-add', '+ New');
+    add.type = 'button';
+    add.onclick = () => openModule('hub');
+    bar.append(add);
+  }
+
+  function openModule(mod) {
+    state.activeMod = mod;
+    const appEl = document.getElementById('cw-app');
+    if (appEl) appEl.dataset.mod = mod;
+    document.querySelectorAll('.cw-tab[data-mod]').forEach((b) => b.classList.toggle('active', b.dataset.mod === mod));
+    const host = document.getElementById('cwWorkspace');
+    host.textContent = '';
+    activeCtrl = null;
+
+    if (mod === 'hub') {
+      document.getElementById('cwDocName').value = 'CraftWorks Hub';
+      renderHub(host);
+      renderDocTabs();
+      return;
+    }
+
+    let doc = getActiveDoc();
+    if (!doc || doc.mod !== mod) {
+      const match = state.docs.find((d) => d.mod === mod);
+      if (match) {
+        doc = match;
+        state.activeDocId = doc.id;
+      } else {
+        doc = defaultDoc(mod);
+        state.docs.push(doc);
+        state.activeDocId = doc.id;
+      }
+    }
+    document.getElementById('cwDocName').value = doc.title || 'Untitled';
+    const modFn = state.modules[mod];
+    if (modFn) {
+      try { activeCtrl = modFn(doc, host) || null; }
+      catch (err) { toast('Module error: ' + err.message); console.error(err); }
+    }
+    renderDocTabs();
+  }
+
+  function openFileMenu() {
+    const ov = document.getElementById('cwFileOverlay');
+    ov.textContent = '';
+    const menu = mk('div', 'cw-file-menu');
+    menu.append(mk('h2', null, '💼 File'));
+    const add = (ico, lbl, fn) => {
+      const b = mk('button', 'cw-fitem', `${ico} ${lbl}`);
+      b.type = 'button';
+      b.onclick = () => { ov.style.display = 'none'; fn(); };
+      menu.append(b);
+    };
+    add('🏠', 'Works Task Launcher (Home)', () => openModule('hub'));
+    add('📝', 'New Word Document', () => createAndOpen('word'));
+    add('📊', 'New Spreadsheet', () => createAndOpen('sheet'));
+    add('📈', 'New Graph', () => createAndOpen('graph'));
+    add('🗒️', 'New Notepad File', () => createAndOpen('notepad'));
+    add('📽️', 'New PowerPoint Deck', () => createAndOpen('slides'));
+    add('🖼️', 'Open Image Viewer', () => openOrCreate('image'));
+    add('📚', 'Open PDF / EPUB Viewer', () => openOrCreate('viewer'));
+    menu.append(mk('div', 'cw-fsep'));
+    add('📂', 'Open File (.cw.json, .pdf, .epub, image, .csv, .txt, .md)...', () => document.getElementById('cwFileInput').click());
+    add('💾', 'Save Locally (Ctrl+S)', () => saveAll(false));
+    add('⬇', 'Download CraftWorks File (.cw.json)', () => {
+      const d = getActiveDoc();
+      if (d) downloadFile((d.title || 'document') + '.cw.json', JSON.stringify(d, null, 2), 'application/json');
+    });
+    add('🖨', 'Print / Save as PDF', () => window.print());
+    menu.append(mk('div', 'cw-fsep'));
+    add('✕', 'Close Menu', () => {});
+    ov.append(menu);
+    ov.onclick = (e) => { if (e.target === ov) ov.style.display = 'none'; };
+    ov.style.display = 'flex';
+  }
+
+  function handleFileImport(file) {
+    if (!file) return;
+    const name = file.name || 'Imported';
+    const low = name.toLowerCase();
+    if (low.endsWith('.pdf') || low.endsWith('.epub') || file.type === 'application/pdf') {
+      const d = defaultDoc('viewer', name);
+      state.docs.push(d);
+      state.activeDocId = d.id;
+      openModule('viewer');
+      if (activeCtrl && activeCtrl.loadFile) activeCtrl.loadFile(file);
+      return;
+    }
+    if (file.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|svg|bmp|ico)$/i.test(low)) {
+      const d = defaultDoc('image', name);
+      state.docs.push(d);
+      state.activeDocId = d.id;
+      openModule('image');
+      if (activeCtrl && activeCtrl.loadFile) activeCtrl.loadFile(file);
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = String(reader.result || '');
+      const name = file.name || 'Imported';
+      const low = name.toLowerCase();
+      let doc = null;
+      if (low.endsWith('.json')) {
+        try {
+          const parsed = JSON.parse(text);
+          if (parsed && parsed.mod && state.modules[parsed.mod]) {
+            doc = Object.assign(parsed, { id: CW.uid(), updatedAt: Date.now() });
+          }
+        } catch {}
+      }
+      if (!doc && low.endsWith('.csv')) {
+        doc = defaultDoc('sheet', name.replace(/\.csv$/i, ''));
+        doc.cells = {}; doc.styles = {};
+        const lines = text.split(/\r?\n/);
+        lines.forEach((ln, r) => {
+          ln.split(',').forEach((val, c) => {
+            if (val.trim() !== '') {
+              const col = String.fromCharCode(65 + (c % 26));
+              doc.cells[col + (r + 1)] = val.replace(/^"|"$/g, '').trim();
+            }
+          });
+        });
+      } else if (!doc && (low.endsWith('.html') || low.endsWith('.htm'))) {
+        doc = defaultDoc('word', name.replace(/\.html?$/i, ''));
+        const m = /<body[^>]*>([\s\S]*?)<\/body>/i.exec(text);
+        doc.html = m ? m[1] : text;
+      } else if (!doc) {
+        doc = defaultDoc('notepad', name);
+        doc.text = text;
+      }
+      state.docs.push(doc);
+      state.activeDocId = doc.id;
+      saveAll(true);
+      openModule(doc.mod);
+      toast(`Opened "${name}"`);
+    };
+    reader.readAsText(file);
+  }
+
+  // Wire global UI events
+  loadAll();
+  CW.openModule = openModule;
+
+  if (state.embed) {
+    document.body.classList.add('cw-embed');
+    document.getElementById('cwEmbedBadge').style.display = 'inline-block';
+    document.getElementById('cwPluginSaveBtn').style.display = 'inline-flex';
+    document.getElementById('cwBackCraft').style.display = 'none';
+  }
+
+  document.getElementById('cwHomeBtn').onclick = () => openModule('hub');
+  document.getElementById('cwFileTab').onclick = openFileMenu;
+  document.getElementById('cwTabs').addEventListener('click', (e) => {
+    const b = e.target && e.target.closest ? e.target.closest('.cw-tab[data-mod]') : null;
+    if (b && b.dataset.mod) openModule(b.dataset.mod);
+  });
+  document.getElementById('qatSave').onclick = () => saveAll(false);
+  document.getElementById('qatUndo').onclick = () => activeCtrl && activeCtrl.undo && activeCtrl.undo();
+  document.getElementById('qatRedo').onclick = () => activeCtrl && activeCtrl.redo && activeCtrl.redo();
+  document.getElementById('qatPrint').onclick = () => window.print();
+  document.getElementById('cwThemeBtn').onclick = () => {
+    const dark = document.documentElement.classList.toggle('dark');
+    try { localStorage.setItem(THEME_KEY, dark ? 'dark' : 'light'); } catch {}
+  };
+  document.getElementById('cwPluginSaveBtn').onclick = () => {
+    saveAll(true);
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage({ type: 'cw:done', doc: getActiveDoc() }, '*');
+    }
+  };
+  document.getElementById('cwDocName').oninput = (e) => {
+    const d = getActiveDoc();
+    if (d && state.activeMod !== 'hub') { d.title = e.target.value; markDirty(); renderDocTabs(); }
+  };
+  document.getElementById('cwFileInput').onchange = (e) => {
+    if (e.target.files && e.target.files[0]) handleFileImport(e.target.files[0]);
+    e.target.value = '';
+  };
+
+  // Zoom controls
+  const zRange = document.getElementById('cwZoomRange');
+  const zVal = document.getElementById('cwZoomVal');
+  const applyZoom = (val) => {
+    state.zoom = Math.max(50, Math.min(200, Number(val) || 100));
+    zRange.value = String(state.zoom);
+    zVal.textContent = state.zoom + '%';
+    if (activeCtrl && activeCtrl.onZoom) activeCtrl.onZoom(state.zoom);
+  };
+  zRange.oninput = () => applyZoom(zRange.value);
+  document.getElementById('cwZoomOut').onclick = () => applyZoom(state.zoom - 10);
+  document.getElementById('cwZoomIn').onclick = () => applyZoom(state.zoom + 10);
+
+  // Global keyboard shortcuts
+  document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveAll(false); }
+    else if (e.key === 'F5' && state.activeMod === 'slides' && activeCtrl && activeCtrl.present) { e.preventDefault(); activeCtrl.present(); }
+  });
+
+  // Plugin postMessage listener (for host apps embedding CraftWorks)
+  window.addEventListener('message', (e) => {
+    const msg = e.data;
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.type === 'cw:load') {
+      const mod = msg.mode || (msg.doc && msg.doc.mod) || 'word';
+      const base = defaultDoc(mod, msg.title || (msg.doc && msg.doc.title));
+      const merged = Object.assign(base, msg.doc || {}, { mod, id: (msg.doc && msg.doc.id) || base.id });
+      const idx = state.docs.findIndex((d) => d.id === merged.id);
+      if (idx >= 0) state.docs[idx] = merged;
+      else state.docs.unshift(merged);
+      state.activeDocId = merged.id;
+      openModule(mod);
+    } else if (msg.type === 'cw:get') {
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({ type: 'cw:save', doc: getActiveDoc() }, '*');
+      }
+    } else if (msg.type === 'cw:setMode' && msg.mode) {
+      openModule(msg.mode);
+    }
+  });
+
+  // Boot initial view
+  openModule(state.activeMod);
+  if (state.embed && window.parent && window.parent !== window) {
+    window.parent.postMessage({ type: 'cw:ready' }, '*');
+  }
+})();
