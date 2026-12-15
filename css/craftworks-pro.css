@@ -1,0 +1,85 @@
+/* CraftWorks Pro Studio Theme & Data Layering (css/craftworks-pro.css)
+ * Unified Craft Suite Benchmark: Soft Studio Gray + Deep Publisher Teal (#077568 / #0d9488) */
+:root {
+  --cw-accent: #077568 !important;
+  --cw-accent-hi: #0d9488 !important;
+}
+
+.cw-titlebar {
+  background: linear-gradient(90deg, #075e54, #14363a 55%, #1d262b) !important;
+  border-bottom: 1px solid rgba(13, 148, 136, 0.45) !important;
+}
+.cw-tab.active, .cw-tab[aria-selected="true"] {
+  border-bottom-color: #0d9488 !important;
+  color: #077568 !important;
+}
+.cw-file-tab {
+  background: #077568 !important;
+  color: #ffffff !important;
+}
+.cw-file-tab:hover { background: #0d9488 !important; }
+.cw-svg-ico {
+  width: 14px; height: 14px; display: inline-block; vertical-align: -2px;
+  stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
+  margin-right: 4px;
+}
+
+/* Floating Studio Data Layers & Inline Embed FAB + Drawer */
+.cw-dl-fab {
+  position: fixed; right: 16px; bottom: 34px; z-index: 2147483015;
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 11px; border-radius: 6px;
+  border: 1px solid #0d9488; background: #077568; color: #ffffff;
+  font: 600 12px/1 "Segoe UI", system-ui, sans-serif; cursor: pointer;
+  box-shadow: 0 8px 22px rgba(7, 117, 104, 0.34);
+}
+.cw-dl-fab:hover { background: #0d9488; }
+.cw-dl-fab svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.8; }
+
+.cw-dl-pop {
+  position: fixed; right: 16px; bottom: 72px; width: 340px; max-height: 74vh; overflow: auto;
+  z-index: 2147483020; background: var(--cw-panel, #ffffff); color: var(--cw-fg, #0f172a);
+  border: 1px solid var(--cw-line, #cbd5e1); border-radius: 8px;
+  box-shadow: 0 16px 40px rgba(15, 23, 42, 0.28);
+  padding: 11px 13px; display: grid; gap: 8px;
+  font: 12px/1.35 "Segoe UI", system-ui, sans-serif;
+}
+.cw-dl-head {
+  display: flex; align-items: center; justify-content: space-between;
+  border-bottom: 1px solid var(--cw-line, #cbd5e1); padding-bottom: 6px;
+}
+.cw-dl-row {
+  display: flex; align-items: center; gap: 7px; padding: 6px 8px;
+  border-radius: 5px; border: 1px solid var(--cw-line, #cbd5e1); background: var(--cw-bg, #f8fafc);
+}
+.cw-dl-row label { flex: 1; display: flex; align-items: center; gap: 6px; cursor: pointer; font-weight: 600; margin: 0; }
+.cw-dl-btn {
+  padding: 4px 9px; border-radius: 5px; border: 1px solid var(--cw-line, #cbd5e1);
+  background: var(--cw-bg, #f1f5f9); color: inherit; font: 600 11.5px/1.3 inherit; cursor: pointer;
+}
+.cw-dl-btn.pri { background: #077568; border-color: #077568; color: #ffffff; }
+.cw-dl-btn.pri:hover { background: #0d9488; }
+
+/* Inline Embedded Object Card inside CraftWorks documents */
+.cw-inline-obj {
+  margin: 12px 0; border: 1px solid #0d9488; border-radius: 6px;
+  background: #f8fafc; color: #0f172a; overflow: hidden;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.08);
+}
+.cw-inline-obj-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 5px 10px; background: #077568; color: #ffffff;
+  font: 600 11.5px/1.3 "Segoe UI", system-ui, sans-serif;
+}
+.cw-inline-obj-body { padding: 10px; max-height: 360px; overflow: auto; }
+.cw-inline-obj-body img { max-width: 100%; height: auto; display: block; border-radius: 4px; }
+.cw-inline-obj-body iframe { width: 100%; height: 320px; border: 0; background: #fff; }
+.cw-inline-obj-body pre { margin: 0; white-space: pre-wrap; font: 12px/1.45 Consolas, monospace; }
+
+/* Data Layer visibility classes */
+body.cw-hide-pins .cw-hl-mark, body.cw-hide-pins .cw-pin-badge { background: transparent !important; border: none !important; }
+body.cw-hide-embeds .cw-inline-obj { display: none !important; }
+body.cw-compact-ribbon .cw-ribbon { padding-top: 2px !important; padding-bottom: 2px !important; }
+body.cw-page-guides .cw-page, body.cw-page-guides .cw-word-page {
+  outline: 1px dashed #0d9488 !important; outline-offset: -18px;
+}
