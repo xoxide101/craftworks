@@ -25,6 +25,10 @@
     doc.cols = doc.cols || 12;
 
     let selR = 0, selC = 0;
+    let freezeTop = !!doc.freezeTop;
+    let showFormulas = false;
+    let condFmt = !!doc.condFmt;
+    let filterText = '';
     const addrOf = (r, c) => colName(c) + (r + 1);
 
     const wrap = mk('div', 'cw-sh-wrap');
@@ -33,9 +37,13 @@
     const fxLbl = mk('span', null, 'fx');
     fxLbl.style.cssText = 'font-style:italic;font-weight:700;color:var(--cw-muted)';
     const fxInp = mk('input', 'cw-fx-inp');
-    fxInp.placeholder = 'Enter value or formula (e.g. =SUM(E2:E5), =C2*D2, =AVG(E2:E5))';
+    fxInp.placeholder = 'Enter value or Excel formula (=SUM, =VLOOKUP, =SUMIF, =COUNTIF, =IF, =PMT, =ROUND)';
     fxInp.readOnly = Boolean(state.readonly);
-    fxBar.append(fxAddr, fxLbl, fxInp);
+    const filterInp = mk('input', 'cw-fx-inp');
+    filterInp.style.cssText = 'max-width:170px;margin-left:6px';
+    filterInp.placeholder = 'Filter rows…';
+    filterInp.oninput = () => { filterText = filterInp.value.trim().toLowerCase(); drawGrid(); };
+    fxBar.append(fxAddr, fxLbl, fxInp, filterInp);
 
     const scroll = mk('div', 'cw-grid-scroll');
     const table = mk('table', 'cw-grid');
@@ -54,15 +62,28 @@
 
       const tbody = mk('tbody');
       for (let r = 0; r < doc.rows; r++) {
+        // Auto-Filter: keep row 0 (header), filter data rows by text match
+        if (filterText && r > 0) {
+          let rowStr = '';
+          for (let c = 0; c < doc.cols; c++) rowStr += ' ' + String(evalCell(doc.cells, addrOf(r, c)) ?? '');
+          if (!rowStr.toLowerCase().includes(filterText)) continue;
+        }
         const tr = mk('tr');
+        if (freezeTop && r === 0) tr.style.cssText = 'position:sticky;top:24px;z-index:4;background:var(--cw-panel,#fff);box-shadow:0 1px 0 var(--cw-accent,#077568)';
         tr.append(mk('td', 'rh', String(r + 1)));
         for (let c = 0; c < doc.cols; c++) {
           const a = addrOf(r, c);
+          const raw = doc.cells[a];
           const val = evalCell(doc.cells, a);
           const st = doc.styles[a] || {};
-          const td = mk('td', 'cell' + (typeof val === 'number' ? ' num' : '') + (r === selR && c === selC ? ' sel' : ''), formatVal(val, st));
+          const display = showFormulas && typeof raw === 'string' && raw.startsWith('=') ? raw : formatVal(val, st);
+          const td = mk('td', 'cell' + (typeof val === 'number' ? ' num' : '') + (r === selR && c === selC ? ' sel' : ''), display);
           if (st.b) td.style.fontWeight = '700';
           if (st.bg) td.style.backgroundColor = st.bg;
+          else if (condFmt && r > 0 && typeof val === 'number') {
+            if (val < 0) { td.style.backgroundColor = 'rgba(220,38,38,0.14)'; td.style.color = '#b91c1c'; }
+            else if (val > 0) { td.style.backgroundColor = 'rgba(13,148,136,0.12)'; td.style.color = '#065f46'; }
+          }
           if (st.align) td.style.textAlign = st.align;
           td.dataset.r = String(r);
           td.dataset.c = String(c);
@@ -157,6 +178,50 @@
       toast('Chart created from Spreadsheet!');
     }
 
+    function sortColumn(asc) {
+      if (state.readonly) return;
+      // Collect non-empty data rows (row 1..doc.rows-1) and sort by selected column
+      const rows = [];
+      for (let r = 1; r < doc.rows; r++) {
+        const rowCells = [], rowStyles = [];
+        let hasAny = false;
+        for (let c = 0; c < doc.cols; c++) {
+          const a = addrOf(r, c);
+          if (doc.cells[a] !== undefined && doc.cells[a] !== '') hasAny = true;
+          rowCells.push(doc.cells[a]);
+          rowStyles.push(doc.styles[a]);
+        }
+        if (hasAny) rows.push({ key: evalCell(doc.cells, addrOf(r, selC)), cells: rowCells, styles: rowStyles });
+      }
+      rows.sort((a, b) => {
+        const an = typeof a.key === 'number', bn = typeof b.key === 'number';
+        const cmp = an && bn ? a.key - b.key : String(a.key ?? '').localeCompare(String(b.key ?? ''), undefined, { numeric: true });
+        return asc ? cmp : -cmp;
+      });
+      for (let r = 1; r < doc.rows; r++) {
+        const src = rows[r - 1];
+        for (let c = 0; c < doc.cols; c++) {
+          const a = addrOf(r, c);
+          if (src && src.cells[c] !== undefined) doc.cells[a] = src.cells[c]; else delete doc.cells[a];
+          if (src && src.styles[c] !== undefined) doc.styles[a] = src.styles[c]; else delete doc.styles[a];
+        }
+      }
+      markDirty(); drawGrid();
+      toast(`Sorted Column ${colName(selC)} ${asc ? 'A→Z' : 'Z→A'}.`);
+    }
+
+    function fillDown() {
+      if (state.readonly || selR >= doc.rows - 1) return;
+      const src = doc.cells[addrOf(selR, selC)];
+      if (src == null) return;
+      const next = typeof src === 'string' && src.startsWith('=')
+        ? src.replace(/\b([A-Z]+)(\d+)\b/g, (_, col, row) => col + (Number(row) + 1))
+        : src;
+      doc.cells[addrOf(selR + 1, selC)] = next;
+      markDirty(); selectCell(selR + 1, selC); drawGrid();
+      toast(`Filled down to ${addrOf(selR, selC)}.`);
+    }
+
     buildRibbon([
       {
         label: 'Format',
@@ -165,7 +230,7 @@
           { stack: [
             { icon: '𝐁', label: 'Toggle Bold', onClick: () => { const cur = doc.styles[addrOf(selR, selC)] || {}; setStyle({ b: cur.b ? 0 : 1 }); } },
             { icon: '%', label: 'Percent', onClick: () => setStyle({ fmt: 'percent' }) },
-            { icon: '123', label: 'General', onClick: () => setStyle({ fmt: '' }) },
+            { icon: '🎨', label: 'Cond. Format', onClick: () => { condFmt = !condFmt; doc.condFmt = condFmt; drawGrid(); toast(condFmt ? 'Conditional Formatting ON.' : 'Conditional Formatting OFF.'); } },
           ] },
         ],
       },
@@ -178,16 +243,26 @@
             commitFx();
           } },
           { stack: [
-            { icon: 'x̄', label: 'Insert =AVG', onClick: () => { const c = colName(selC); fxInp.value = `=AVG(${c}2:${c}${Math.max(2, selR)})`; commitFx(); } },
-            { icon: '↓', label: 'Insert =MIN', onClick: () => { const c = colName(selC); fxInp.value = `=MIN(${c}2:${c}${Math.max(2, selR)})`; commitFx(); } },
-            { icon: '↑', label: 'Insert =MAX', onClick: () => { const c = colName(selC); fxInp.value = `=MAX(${c}2:${c}${Math.max(2, selR)})`; commitFx(); } },
+            { icon: 'x̄', label: '=AVERAGE', onClick: () => { const c = colName(selC); fxInp.value = `=AVERAGE(${c}2:${c}${Math.max(2, selR)})`; commitFx(); } },
+            { icon: '🔎', label: '=VLOOKUP', onClick: () => { fxInp.value = '=VLOOKUP(A2,A2:D10,2)'; fxInp.focus(); } },
+            { icon: 'Σ?', label: '=SUMIF / =IF', onClick: () => { fxInp.value = '=SUMIF(A2:A10,">0",B2:B10)'; fxInp.focus(); } },
+          ] },
+          { stack: [
+            { icon: 'fx', label: 'Show Formulas', onClick: () => { showFormulas = !showFormulas; drawGrid(); toast(showFormulas ? 'Showing raw formulas.' : 'Showing calculated values.'); } },
+            { icon: '↓', label: 'Fill Down', onClick: fillDown },
+            { icon: '123', label: 'General', onClick: () => setStyle({ fmt: '' }) },
           ] },
         ],
       },
       {
-        label: 'Grid',
+        label: 'Data & View',
         items: [
           { big: true, icon: '📈', label: 'Make Graph', onClick: sendToGraphs },
+          { stack: [
+            { icon: 'A↓', label: 'Sort A→Z', onClick: () => sortColumn(true) },
+            { icon: 'Z↓', label: 'Sort Z→A', onClick: () => sortColumn(false) },
+            { icon: '❄', label: 'Freeze Row 1', onClick: () => { freezeTop = !freezeTop; doc.freezeTop = freezeTop; drawGrid(); toast(freezeTop ? 'Top row frozen.' : 'Top row unfrozen.'); } },
+          ] },
           { stack: [
             { icon: '+R', label: '+5 Rows', onClick: () => { doc.rows += 5; markDirty(); drawGrid(); } },
             { icon: '+C', label: '+2 Cols', onClick: () => { doc.cols += 2; markDirty(); drawGrid(); } },
